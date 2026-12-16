@@ -27,7 +27,7 @@ except ImportError:
     epaper = None
 
 GENERIC_AIRLINE_CODE = "generic"
-TUNCATION_MARK = "..."
+TRUNCATION_MARK = "..."
 
 # TODO: Overall some colours are placed here. We should fix this.
 COLOUR_GREEN = (0, 255, 0)

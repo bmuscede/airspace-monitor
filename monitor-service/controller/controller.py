@@ -18,7 +18,7 @@ from data.flightaware import FlightAwareClient
 from data.history import HistoryStore
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
-from utils.config import ConfigManager
+from utils.config import ConfigManager, SecondsSetting
 from utils.logs import GetLogger, SetLogLevel
 from utils.paths import AIRCRAFT_DB_PATH, AIRCRAFT_DB_UPDATE_PATH, HISTORY_DB_PATH
 from utils.utils import haversine, bearing
@@ -56,7 +56,7 @@ class Controller:
         self.state = SystemState()
         self.tracker = ContactTracker(
             contact_gap_seconds=self.configManager.Get("history.contact_gap_seconds", 300),
-        display_hold_seconds=self._display_hold_seconds(),
+            display_hold_seconds=self._display_hold_seconds(),
         )
 
         # Paced by one gate so the E-Ink and the split-flap change together.
@@ -228,7 +228,7 @@ class Controller:
         self._finalize()
 
     def _display_hold_seconds(self) -> float:
-        return seconds_setting(self.configManager.Get("display.hold_seconds"), DEFAULT_DISPLAY_HOLD_SECONDS)
+        return SecondsSetting(self.configManager.Get("display.hold_seconds"), DEFAULT_DISPLAY_HOLD_SECONDS)
         
     def _apply_display_settings(self) -> None:
         """
@@ -236,9 +236,9 @@ class Controller:
         change saved from the dashboard takes effect without a restart.
         """
         self.tracker.display_hold_seconds = self._display_hold_seconds()
-        self.displayGate.refresh_seconds = seconds_setting(
+        self.displayGate.refresh_seconds = SecondsSetting(
             self.configManager.Get("display.refresh_seconds"), DEFAULT_REFRESH_SECONDS)
-        self.displayGate.telemetry_refresh_seconds = seconds_setting(
+        self.displayGate.telemetry_refresh_seconds = SecondsSetting(
             self.configManager.Get("display.telemetry_refresh_seconds"), DEFAULT_TELEMETRY_REFRESH_SECONDS)
 
     def _read_aircraft(self) -> List[Aircraft]:

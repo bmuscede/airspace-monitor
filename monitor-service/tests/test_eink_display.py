@@ -22,9 +22,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from display.eink_display import EInkDisplay
+from display.eink_display import TRUNCATION_MARK, EInkDisplay
 from utils.config import ConfigManager
 
 
@@ -424,3 +424,26 @@ def test_a_real_flight_ticket_reaches_a_woken_panel(panel_display):
     assert panel.displayed.size == (800, 480)
     assert panel.calls[-3:] == ["init", "display", "sleep"]
     assert display._last_state is not None
+
+
+# --- text that does not fit -------------------------------------------------
+
+def test_text_too_long_for_any_font_is_cut_with_the_truncation_mark(tmp_path):
+    """The smallest font, cut short, ending in TRUNCATION_MARK, inside the box."""
+    display = EInkDisplay(ConfigManager(str(tmp_path)))
+    draw = ImageDraw.Draw(Image.new("RGB", (800, 480)))
+    fonts = display._fontRouteCity
+
+    text, font = display._fit_text(draw, "Santa Cruz de Tenerife Norte Los Rodeos", fonts, 120)
+
+    assert font is fonts[-1]
+    assert text.endswith(TRUNCATION_MARK)
+    assert draw.textlength(text, font=font) <= 120
+
+
+def test_text_that_fits_is_returned_whole_in_the_largest_font(tmp_path):
+    display = EInkDisplay(ConfigManager(str(tmp_path)))
+    draw = ImageDraw.Draw(Image.new("RGB", (800, 480)))
+    fonts = display._fontRouteCity
+
+    assert display._fit_text(draw, "OTTAWA", fonts, 400) == ("OTTAWA", fonts[0])
