@@ -140,6 +140,21 @@ def test_apply_identity_merges_without_overwriting(tracker):
     assert contact.destination == "LHR"
 
 
+def test_apply_identity_carries_the_route_cities_and_airport_names(tracker):
+    tracker.update([make_aircraft("abc123")], now=1000.0)
+    tracker.apply_identity(
+        "abc123",
+        origin="YYZ", origin_city="Toronto", origin_name="Toronto Pearson Int'l",
+        destination="LHR", destination_city="London", destination_name="London Heathrow",
+    )
+    # A later sweep carries none of it, and must not erase it.
+    tracker.update([make_aircraft("abc123")], now=1002.0)
+
+    shown = tracker.current_display_target
+    assert (shown.origin_city, shown.origin_name) == ("Toronto", "Toronto Pearson Int'l")
+    assert (shown.destination_city, shown.destination_name) == ("London", "London Heathrow")
+
+
 def test_apply_identity_reports_a_missing_contact(tracker):
     assert tracker.apply_identity("nope", origin="YOW") is False
 
@@ -287,19 +302,66 @@ def test_display_target_falls_back_when_current_leaves_range(tracker):
     )
     assert tracker.current_display_target.hex == "near"
 
-    # "near" is gone from this sweep even though its contact is still open.
+    # "near" misses a sweep: patchy reception, not a departure. It stays up.
     tracker.update([make_aircraft("far", distance=28.0)], now=1002.0)
-    assert tracker.current_display_target.hex == "far"
+    assert tracker.current_display_target.hex == "near"
+
+    # Unheard for longer than the hold, it gives way to what is still here,
+    # even though its contact is still open.
+    tracker.update([make_aircraft("far", distance=26.0)], now=1000.0 + 61)
 
 
-def test_display_target_clears_on_an_empty_sweep(tracker):
+def test_display_target_survives_an_empty_sweep_within_the_hold(tracker):
+    tracker.update([make_aircraft("near", distance=5.0)], now=1000.0)
+    tracker.update([], now=1002.0)
+
+    assert tracker.current_display_target.hex == "near"
+    # Nothing was heard this sweep, so nothing is the closest.
+    assert tracker.closest_aircraft is None
+
+
+def test_display_target_clears_once_the_hold_runs_out(tracker):
+    tracker.update([make_aircraft("near", distance=5.0)], now=1000.0)
+    tracker.update([], now=1060.0)
+    assert tracker.current_display_target.hex == "near"
+
+    tracker.update([], now=1061.0)
+    assert tracker.current_display_target is None
+    # The contact itself is still open — only the display selection cleared.
+    assert tracker.aircraft_count == 1
+
+
+def test_a_held_target_comes_straight_back_when_it_is_heard_again(tracker):
+    tracker.update([make_aircraft("near", distance=5.0)], now=1000.0)
+    tracker.update([], now=1030.0)
+    tracker.update([make_aircraft("near", distance=4.0)], now=1050.0)
+    # Heard again, so the hold starts over from here.
+    tracker.update([], now=1100.0)
+
+    assert tracker.current_display_target.hex == "near"
+
+
+def test_a_strictly_closer_aircraft_still_takes_over_from_a_held_target(tracker):
+    tracker.update([make_aircraft("a", distance=10.0)], now=1000.0)
+    # "a" is missing and held at its last distance; "b" is nearer than that.
+    tracker.update([make_aircraft("b", distance=4.0)], now=1002.0)
+
+    assert tracker.current_display_target.hex == "b"
+
+
+def test_a_held_target_is_not_displaced_by_a_further_aircraft(tracker):
+    tracker.update([make_aircraft("a", distance=5.0)], now=1000.0)
+    tracker.update([make_aircraft("b", distance=9.0)], now=1002.0)
+
+    assert tracker.current_display_target.hex == "a"
+
+
+def test_a_zero_hold_drops_the_target_on_its_first_missed_sweep():
+    tracker = ContactTracker(contact_gap_seconds=300, display_hold_seconds=0)
     tracker.update([make_aircraft("near", distance=5.0)], now=1000.0)
     tracker.update([], now=1002.0)
 
     assert tracker.current_display_target is None
-    assert tracker.closest_aircraft is None
-    # The contact itself is still open — only the display selection cleared.
-    assert tracker.aircraft_count == 1
 
 
 def test_display_target_survives_being_overtaken_within_hysteresis(tracker):

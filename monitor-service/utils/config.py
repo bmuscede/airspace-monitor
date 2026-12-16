@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import os
 import re
 import subprocess
@@ -31,6 +32,24 @@ def _keyParts(key: str):
 def _copied(value):
     """Containers are handed out as copies so callers can't mutate the config."""
     return copy.deepcopy(value) if isinstance(value, (dict, list)) else value
+
+
+def SecondsSetting(value, default: float) -> float:
+    """
+    A duration read out of config.json: a non-negative number of seconds, or
+    `default` when the stored value is missing or is not a usable number.
+    /api/config checks keys but not types, so this is the one place a bad
+    value is caught before it reaches a timer.
+    """
+    if isinstance(value, bool):
+        return float(default)
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if math.isnan(seconds) or math.isinf(seconds):
+        return float(default)
+    return max(0.0, seconds)
 
 
 def FlattenKeys(data: dict, prefix: str = "") -> dict:
@@ -81,6 +100,30 @@ class ConfigManager:
                 "home_lon": 0.0,
                 "max_range_nm": 50,
             },
+            
+            # Aircraft database settings.
+            "aircraft_database": {
+                # The URL to the aircraft CSV that can be downloaded offline.
+                "url": "https://opensky-network.org/datasets/metadata/aircraftDatabase.csv",
+            },
+
+             # General display settings.
+            "display": {
+                # The shortest time between changes of what is shown (a
+                # different aircraft, or the idle screen), so whatever is up
+                # stays up long enough to read. Blanks ("???") on the aircraft
+                # already shown still fill in as soon as they are known.
+                "refresh_seconds": 120,
+
+                # How long an aircraft stays the one on display after the
+                # receiver stops hearing it. Covers patchy reception, so an
+                # aircraft that misses a few sweeps does not flick off and on.
+                "hold_seconds": 60,
+
+                # How often the E-Ink redraws the same aircraft just to update
+                # its altitude, heading and speed. 0 turns that off.
+                "telemetry_refresh_seconds": 300,
+            },
 
             # E-Ink display settings.
             "eink": {
@@ -103,6 +146,12 @@ class ConfigManager:
                 # Serial port of the Chainlink controller. Empty auto-detects
                 # the ESP32 / T-Display USB bridge.
                 "port": "",
+
+                # When an aircraft has more to show than there are rows (flight
+                # number, route, aircraft details), the display pages through
+                # it, this many seconds a page. Changing which aircraft is
+                # shown still follows display.refresh_seconds.
+                "page_seconds": 20,
 
                 # How the channels below are grouped into rows of flaps, top to
                 # bottom (e.g. [14, 14, 14] for three rows of fourteen). Empty

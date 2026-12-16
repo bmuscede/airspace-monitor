@@ -1,3 +1,4 @@
+import itertools
 import re
 import threading
 import time
@@ -7,7 +8,12 @@ from display.base_display import Display
 from models import UNKNOWN, Aircraft, StateInformation, WeatherForecast
 from splitflap.config import SplitFlapConfig, parse_tokens, token_label
 from splitflap.driver import SplitFlapDriver
+from utils.config import SecondsSetting
 from utils.logs import GetLogger
+
+# How long each page of an aircraft's details stays up when the display has
+# fewer rows than there is to show. Overridden by splitflap.page_seconds.
+DEFAULT_PAGE_SECONDS = 20
 
 # Separators tried between an origin and a destination.
 # Chooses the best based on what's in our character set.
@@ -66,6 +72,13 @@ class SplitFlapDisplay(Display):
         self._rows: List[Tuple[int, int]] = []
         self._last_tokens: Optional[List[Optional[str]]] = None
         self._warned: set = set()
+        
+        # Paging through an aircraft's details: which aircraft the pages belong
+        # to and when its first page went up. Monotonic, so a clock change
+        # cannot stall or skip the cycle.
+        self._clock = time.monotonic
+        self._page_hex: Optional[str] = None
+        self._page_started = 0.0
 
         # Set while calibration owns the modules. Writes are dropped rather
         # than queued during it: they would fight the offsets being measured.
@@ -102,11 +115,23 @@ class SplitFlapDisplay(Display):
 
     def write_no_flight(self, state_info: StateInformation, forecast_data: Optional[WeatherForecast] = None):
         """Displays a 'no flights overhead' message on the split-flap."""
+        # The next aircraft starts again from its first page.
+        self._page_hex = None
         self._write(self._idleLayouts(state_info, forecast_data))
 
     def write_flight_data(self, aircraft: Aircraft):
-        """Displays flight data on the split-flap."""
-        self._write(self._flightLayouts(aircraft))
+        """
+        Displays flight data on the split-flap, a page at a time when there is
+        more to show than there are rows.
+
+        Called every hardware cycle with whatever the display gate says is on
+        show. Which aircraft that is changes at the gate's pace; turning the
+        page is this display's own business and runs on splitflap.page_seconds.
+        """
+        if self._driver is None:
+            return
+        pages = self._flightPages(aircraft)
+        self._write(pages[self._pageIndex(aircraft.hex, len(pages))])
 
     # ---- calibration -------------------------------------------------------------------------
 
@@ -260,9 +285,15 @@ class SplitFlapDisplay(Display):
                 tokens[index] = token
         return tokens, problems
 
-    def _flightLayouts(self, aircraft: Aircraft) -> List[List[str]]:
+    def _flightPages(self, aircraft: Aircraft) -> List[List[List[str]]]:
         """
-        Layouts for one aircraft, richest first.
+        The pages for one aircraft, each as its layouts, richest first.
+
+        There are up to three pieces to show: the flight (logo flap and
+        number), the route, and the details (type and registration). A display
+        with a row for each shows them all at once. One with fewer pages
+        through them: a single row shows one piece a page; with two or more,
+        the flight stays on the top row and the rest take turns below it.
 
         Altitude, speed and heading are deliberately left out: they change on
         every sweep, and on this display every change is a row of flaps turning
@@ -272,7 +303,7 @@ class SplitFlapDisplay(Display):
         airline, number = _split_callsign(flight)
         ident = flight or _plain(aircraft.reg) or _plain(aircraft.hex)
         logo = f"{{{airline}}}{number}" if airline and number else ident
-        kind = _plain(aircraft.type)
+        names = [logo, ident] if logo != ident else [ident]
 
         origin = _plain(aircraft.origin)
         destination = _plain(aircraft.destination)
@@ -280,13 +311,50 @@ class SplitFlapDisplay(Display):
                   if origin and destination else [])
         if destination:
             routes.append(destination)
-        routes.append("")
 
-        names = [logo, ident] if logo != ident else [ident]
-        kinds = [kind, ""] if kind else [""]
-        return ([self._lines(name, route, type_name)
-                 for name in names for route in routes for type_name in kinds]
-                + [self._lines(ident, "", "")])
+        kind = _plain(aircraft.type)
+        # An aircraft with no callsign is already showing its registration.
+        registration = _plain(aircraft.reg) if _plain(aircraft.reg) != ident else ""
+        details = []
+        if kind and registration:
+            details.append(f"{kind} {registration}")
+        details.extend(part for part in (kind, registration) if part)
+
+        pieces = [names] + [piece for piece in (routes, details) if piece]
+        rows = max(1, len(self._rows))
+        if rows >= len(pieces):
+            groups = [pieces]
+        elif rows == 1:
+            groups = [[piece] for piece in pieces]
+        else:
+            rest = pieces[1:]
+            groups = [[names] + rest[i:i + rows - 1] for i in range(0, len(rest), rows - 1)]
+
+        pages = []
+        for group in groups:
+            # Below the first piece, a row may go blank rather than show a
+            # piece that does not fit; the first piece is the point of the page.
+            options = [group[0]] + [piece + [""] for piece in group[1:]]
+            padding = [""] * (rows - len(group))
+            layouts = [list(lines) + padding for lines in itertools.product(*options)]
+            if group[0] is names:
+                layouts.append([ident] + [""] * (rows - 1))
+            pages.append(layouts)
+        return pages
+
+    def _pageIndex(self, hex_code: str, count: int) -> int:
+        """Which of an aircraft's `count` pages is up now."""
+        now = self._clock()
+        if hex_code != self._page_hex:
+            # A different aircraft starts again from its first page.
+            self._page_hex = hex_code
+            self._page_started = now
+        if count <= 1:
+            return 0
+        seconds = SecondsSetting(self._configManager.Get("splitflap.page_seconds"), DEFAULT_PAGE_SECONDS)
+        if seconds <= 0:
+            return 0
+        return int((now - self._page_started) // seconds) % count
 
     def _idleLayouts(self, state_info: Optional[StateInformation],
                      forecast: Optional[WeatherForecast]) -> List[List[str]]:

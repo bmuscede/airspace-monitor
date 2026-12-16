@@ -60,6 +60,14 @@ class Aircraft(BaseModel):
     type: str = UNKNOWN
     reg: str = UNKNOWN
 
+    # Where the route's airports are (for civilians rather than pilots)
+    # Includes both the city and the actual airport name.
+    # Both come from the same FlightAware lookup as the codes above.
+    origin_city: str = UNKNOWN
+    origin_name: str = UNKNOWN
+    destination_city: str = UNKNOWN
+    destination_name: str = UNKNOWN
+
     # Normalising here rather than at the call sites is deliberate: this is the
     # one point every Aircraft passes through, whether it came from live
     # readsb, from dev-mode FlightAware, or from a contact rehydrated out of
@@ -164,6 +172,10 @@ class Contact(BaseModel):
     aircraft_type: str = UNKNOWN
     origin: str = UNKNOWN
     destination: str = UNKNOWN
+    origin_city: str = UNKNOWN
+    origin_name: str = UNKNOWN
+    destination_city: str = UNKNOWN
+    destination_name: str = UNKNOWN
 
     def to_aircraft(self) -> Aircraft:
         """
@@ -177,6 +189,10 @@ class Contact(BaseModel):
         merged.flight = self.flight
         merged.origin = self.origin
         merged.destination = self.destination
+        merged.origin_city = self.origin_city
+        merged.origin_name = self.origin_name
+        merged.destination_city = self.destination_city
+        merged.destination_name = self.destination_name
         merged.type = self.aircraft_type
         merged.reg = self.registration
         return merged

@@ -10,6 +10,10 @@ os/cache/
 design/flaps/soaring-symbols/
 design/flaps/flap-logos/
 
+# Aircraft Database Download Artifacts
+data/aircraft_database.downloaded.csv
+data/.aircraft_db.*.csv
+
 # Contact History Database (SQLite in WAL mode).
 data/history.db
 data/history.db-wal

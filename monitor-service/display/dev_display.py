@@ -5,13 +5,8 @@ from typing import Optional
 
 from display.eink_display import EInkDisplay
 from utils.logs import GetLogger
+from utils.paths import FONT_BOLD_PATH
 from models import Aircraft, StateInformation, WeatherForecast
-
-# Font paths (Reused from your EInk file)
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "..", "..", "data")
-FONT_BOLD_PATH = os.path.join(DATA_DIR, "fonts", "DejaVuSansMono-Bold.ttf")
-FONT_REGULAR_PATH = os.path.join(DATA_DIR, "fonts", "DejaVuSansMono.ttf")
 
 class DevDisplay(EInkDisplay):
     def __init__(self, mode="E-Ink"):
@@ -34,7 +29,6 @@ class DevDisplay(EInkDisplay):
         # Caching and throttling state for the EInk display.
         self._last_state = None
         self._last_update_time = 0
-        self._throttle_seconds = 30
 
         # Load the colour/livery cache into memory.
         self._load_aircraft_colour_list()
@@ -95,8 +89,8 @@ class DevDisplay(EInkDisplay):
 
         Returns True like the parent does. A window always accepts the
         image, but the caller uses the return value to decide whether to
-        record its throttle state, so returning None here would make the
-        dev display redraw on every single cycle.
+        record what it drew, so returning None here would make the dev
+        display redraw on every single cycle.
         """
         # E-Ink images are 1-bit monochrome. Tkinter requires RGB.
         img = canvas.convert("RGB")

@@ -16,6 +16,10 @@ export const DEFAULT_CONFIG: Config = {
     history_contact_gap_seconds: 300,
     history_flush_seconds: 300,
     history_retention_days: 90,
+    display_refresh_seconds: 120,
+    display_hold_seconds: 60,
+    display_telemetry_refresh_seconds: 300,
+    splitflap_page_seconds: 20,
     log_level: 'INFO',
 };
 
@@ -50,6 +54,10 @@ export const CONFIG_PATHS: Record<keyof Config, string> = {
     history_contact_gap_seconds: 'history.contact_gap_seconds',
     history_flush_seconds: 'history.flush_seconds',
     history_retention_days: 'history.retention_days',
+    display_refresh_seconds: 'display.refresh_seconds',
+    display_hold_seconds: 'display.hold_seconds',
+    display_telemetry_refresh_seconds: 'display.telemetry_refresh_seconds',
+    splitflap_page_seconds: 'splitflap.page_seconds',
     log_level: 'log_level',
 };
 
@@ -67,6 +75,10 @@ export const CONFIG_LABELS: Record<keyof Config, string> = {
     history_contact_gap_seconds: 'Same-visit gap',
     history_flush_seconds: 'Backstop flush',
     history_retention_days: 'Retention',
+    display_refresh_seconds: 'Change interval',
+    display_hold_seconds: 'Hold after signal loss',
+    display_telemetry_refresh_seconds: 'Telemetry refresh',
+    splitflap_page_seconds: 'Split-flap page time',
     log_level: 'Log level',
 };
 
@@ -124,6 +136,10 @@ export function normalizeConfig(payload: unknown, previous: Config): Config {
         history_contact_gap_seconds: numeric('history_contact_gap_seconds'),
         history_flush_seconds: numeric('history_flush_seconds'),
         history_retention_days: numeric('history_retention_days'),
+        display_refresh_seconds: numeric('display_refresh_seconds'),
+        display_hold_seconds: numeric('display_hold_seconds'),
+        display_telemetry_refresh_seconds: numeric('display_telemetry_refresh_seconds'),
+        splitflap_page_seconds: numeric('splitflap_page_seconds'),
         log_level: isLogLevel(level) ? (level as LogLevel) : previous.log_level,
     };
 }
@@ -209,6 +225,20 @@ export function validateConfig(config: Config): ConfigErrors {
 
     const retention = wholeNumberError(config.history_retention_days, 1, 'days');
     if (retention) errors.history_retention_days = retention;
+
+    // Zero is allowed for all four: the service reads it as "no wait" (or, for
+    // telemetry, "never redraw for telemetry alone").
+    const refresh = wholeNumberError(config.display_refresh_seconds, 0, 'seconds');
+    if (refresh) errors.display_refresh_seconds = refresh;
+
+    const hold = wholeNumberError(config.display_hold_seconds, 0, 'seconds');
+    if (hold) errors.display_hold_seconds = hold;
+
+    const telemetry = wholeNumberError(config.display_telemetry_refresh_seconds, 0, 'seconds');
+    if (telemetry) errors.display_telemetry_refresh_seconds = telemetry;
+
+    const page = wholeNumberError(config.splitflap_page_seconds, 0, 'seconds');
+    if (page) errors.splitflap_page_seconds = page;
 
     if (!isLogLevel(config.log_level)) errors.log_level = 'Pick a level.';
 

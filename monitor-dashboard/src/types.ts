@@ -71,6 +71,10 @@ export interface Config {
   history_contact_gap_seconds: number;
   history_flush_seconds: number;
   history_retention_days: number;
+  display_refresh_seconds: number;
+  display_hold_seconds: number;
+  display_telemetry_refresh_seconds: number;
+  splitflap_page_seconds: number;
   log_level: LogLevel;
 }
 
@@ -83,6 +87,10 @@ export const NUMERIC_CONFIG_KEYS = [
   'history_contact_gap_seconds',
   'history_flush_seconds',
   'history_retention_days',
+  'display_refresh_seconds',
+  'display_hold_seconds',
+  'display_telemetry_refresh_seconds',
+  'splitflap_page_seconds',
 ] as const;
 
 export type NumericConfigKey = (typeof NUMERIC_CONFIG_KEYS)[number];

@@ -46,6 +46,12 @@ function describeSeconds(value: number): string {
     return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }
 
+/** Like describeSeconds, for the display timings, where zero means no wait. */
+function describeDuration(value: number): string {
+    if (value === 0) return 'off';
+    return describeSeconds(value);
+}
+
 export default function BackendSettings({
     config,
     savedConfig,
@@ -307,6 +313,101 @@ export default function BackendSettings({
             </Panel>
 
             <Panel
+                title="Display timing"
+                meta={
+                    <span>
+                        applied next cycle · <span className="font-mono">display.*</span>,{' '}
+                        <span className="font-mono">splitflap.page_seconds</span>
+                    </span>
+                }
+            >
+                <FieldRow
+                    first
+                    label={<label htmlFor="display_refresh_seconds">Change interval</label>}
+                    help="The shortest time between showing one flight and the next, on both the E-Ink and the split-flap. The screen is only redrawn when what it shows changes."
+                >
+                    <div className="flex items-center gap-2.5">
+                        <input
+                            id="display_refresh_seconds"
+                            name="display_refresh_seconds"
+                            type="number"
+                            value={numberValue(config.display_refresh_seconds)}
+                            onChange={setNumber('display_refresh_seconds')}
+                            {...errorProps('display_refresh_seconds')}
+                            className={`${inputClasses(!!errors.display_refresh_seconds)} w-32`}
+                        />
+                        <span className="text-xs text-slate-400 whitespace-nowrap">
+                            seconds{describeDuration(config.display_refresh_seconds) && ` — ${describeDuration(config.display_refresh_seconds)}`}
+                        </span>
+                    </div>
+                    <FieldError id="display_refresh_seconds-error">{errors.display_refresh_seconds}</FieldError>
+                </FieldRow>
+
+                <FieldRow
+                    label={<label htmlFor="display_hold_seconds">Hold after signal loss</label>}
+                    help="How long a flight stays up after the receiver stops hearing it, so a patchy signal does not blank the screen while someone is reading it."
+                >
+                    <div className="flex items-center gap-2.5">
+                        <input
+                            id="display_hold_seconds"
+                            name="display_hold_seconds"
+                            type="number"
+                            value={numberValue(config.display_hold_seconds)}
+                            onChange={setNumber('display_hold_seconds')}
+                            {...errorProps('display_hold_seconds')}
+                            className={`${inputClasses(!!errors.display_hold_seconds)} w-32`}
+                        />
+                        <span className="text-xs text-slate-400 whitespace-nowrap">
+                            seconds{describeDuration(config.display_hold_seconds) && ` — ${describeDuration(config.display_hold_seconds)}`}
+                        </span>
+                    </div>
+                    <FieldError id="display_hold_seconds-error">{errors.display_hold_seconds}</FieldError>
+                </FieldRow>
+
+                <FieldRow
+                    label={<label htmlFor="display_telemetry_refresh_seconds">Telemetry refresh</label>}
+                    help="How often altitude, heading and speed are redrawn for the flight already on screen. 0 leaves them as first drawn."
+                >
+                    <div className="flex items-center gap-2.5">
+                        <input
+                            id="display_telemetry_refresh_seconds"
+                            name="display_telemetry_refresh_seconds"
+                            type="number"
+                            value={numberValue(config.display_telemetry_refresh_seconds)}
+                            onChange={setNumber('display_telemetry_refresh_seconds')}
+                            {...errorProps('display_telemetry_refresh_seconds')}
+                            className={`${inputClasses(!!errors.display_telemetry_refresh_seconds)} w-32`}
+                        />
+                        <span className="text-xs text-slate-400 whitespace-nowrap">
+                            seconds{describeDuration(config.display_telemetry_refresh_seconds) && ` — ${describeDuration(config.display_telemetry_refresh_seconds)}`}
+                        </span>
+                    </div>
+                    <FieldError id="display_telemetry_refresh_seconds-error">{errors.display_telemetry_refresh_seconds}</FieldError>
+                </FieldRow>
+
+                <FieldRow
+                    label={<label htmlFor="splitflap_page_seconds">Split-flap page time</label>}
+                    help="With fewer rows than the flight has lines, the split-flap cycles between flight number, route and aircraft at this pace. 0 holds the first page."
+                >
+                    <div className="flex items-center gap-2.5">
+                        <input
+                            id="splitflap_page_seconds"
+                            name="splitflap_page_seconds"
+                            type="number"
+                            value={numberValue(config.splitflap_page_seconds)}
+                            onChange={setNumber('splitflap_page_seconds')}
+                            {...errorProps('splitflap_page_seconds')}
+                            className={`${inputClasses(!!errors.splitflap_page_seconds)} w-32`}
+                        />
+                        <span className="text-xs text-slate-400 whitespace-nowrap">
+                            seconds{describeDuration(config.splitflap_page_seconds) && ` — ${describeDuration(config.splitflap_page_seconds)}`}
+                        </span>
+                    </div>
+                    <FieldError id="splitflap_page_seconds-error">{errors.splitflap_page_seconds}</FieldError>
+                </FieldRow>
+            </Panel>
+
+            <Panel
                 title="Contact history"
                 meta={
                     <span>
@@ -416,8 +517,8 @@ export default function BackendSettings({
                 <span className="font-mono">POST /api/config</span> applies{' '}
                 <span className="font-mono">log_level</span> and the three{' '}
                 <span className="font-mono">history.*</span> values to the live objects rather than waiting for a
-                restart. The rest take effect when the service next reads them — the radar position and range on
-                the next cycle, the API settings on the next lookup.
+                restart. The rest take effect when the service next reads them — the radar position, range and
+                display timings on the next cycle, the API settings on the next lookup.
             </PageFootnote>
 
             <ConfirmDialog

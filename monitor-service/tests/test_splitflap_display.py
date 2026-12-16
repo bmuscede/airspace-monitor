@@ -20,6 +20,20 @@ DEFAULT_FLAPS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!?."
 # forty flaps every other module carries.
 LOGO_FLAPS = [" ", "ACA", "AAL", "DAL", "SWA", "FDX", "WJA", "TSC"] + [" "] * 32
 
+class FakeClock:
+    """A monotonic clock the test moves by hand, for page timing."""
+
+    def __init__(self, now=0.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def with_clock(display, now=0.0):
+    clock = FakeClock(now)
+    display._clock = clock
+    return clock
 
 class FakeDriver:
     """Stands in for SplitFlapDriver: remembers the last show() call."""
@@ -110,13 +124,24 @@ def test_a_display_with_no_channels_stays_off(tmp_path):
     assert display._buildConfig() is None
 
 
-def test_three_rows_show_the_flight_the_route_and_the_type(tmp_path):
+def test_three_rows_show_the_flight_the_route_and_the_details(tmp_path):
     display = make_display(tmp_path, rows=[14, 14, 14])
 
     display.write_flight_data(make_aircraft())
 
     # The stock charset has no hyphen, so the space separator wins.
-    assert text(display) == ["    ACA857    ", "   YYZ YVR    ", "     B789     "]
+    assert text(display) == ["    ACA857    ", "   YYZ YVR    ", "  B789 CFVLQ  "]
+
+
+def test_three_rows_have_room_for_everything_so_nothing_pages(tmp_path):
+    display = make_display(tmp_path, rows=[14, 14, 14])
+    clock = with_clock(display)
+
+    display.write_flight_data(make_aircraft())
+    clock.now = 100.0
+    display.write_flight_data(make_aircraft())
+
+    assert len(display._driver.shown) == 1
 
 
 def test_an_airline_with_a_logo_flap_uses_it(tmp_path):
@@ -130,21 +155,109 @@ def test_an_airline_with_a_logo_flap_uses_it(tmp_path):
     assert text(display)[0] == "{ACA}857" + " " * 10
 
 
-def test_a_single_row_display_gets_one_line(tmp_path):
+def test_a_single_row_display_pages_through_the_flight_the_route_and_the_details(tmp_path):
     display = make_display(tmp_path, positions=14)
+    clock = with_clock(display)
+    aircraft = make_aircraft()
+
+    seen = []
+    for now in (0.0, 19.0, 20.0, 39.0, 40.0, 60.0):
+        clock.now = now
+        display.write_flight_data(aircraft)
+        seen.append(text(display)[0])
+
+    assert seen == [
+        "    ACA857    ", "    ACA857    ",
+        "   YYZ YVR    ", "   YYZ YVR    ",
+        "  B789 CFVLQ  ",
+        # ...and round again.
+        "    ACA857    ",
+    ]
+
+
+def test_two_rows_keep_the_flight_on_top_and_alternate_underneath(tmp_path):
+    display = make_display(tmp_path, rows=[14, 14])
+    clock = with_clock(display)
 
     display.write_flight_data(make_aircraft())
+    assert text(display) == ["    ACA857    ", "   YYZ YVR    "]
+    
+    clock.now = 20.0
+    display.write_flight_data(make_aircraft())
+    assert text(display) == ["    ACA857    ", "  B789 CFVLQ  "]
 
-    # "ACA857 YYZ YVR" is exactly fourteen flaps.
-    assert text(display) == ["ACA857 YYZ YVR"]
+
+def test_the_page_time_comes_from_the_config(tmp_path):
+    display = make_display(tmp_path, positions=14)
+    display._configManager.Set("splitflap.page_seconds", 5)
+    clock = with_clock(display)
+
+    display.write_flight_data(make_aircraft())
+    clock.now = 5.0
+    display.write_flight_data(make_aircraft())
+
+    assert text(display)[0] == "   YYZ YVR    "
 
 
-def test_a_short_row_drops_the_route_rather_than_truncating_it(tmp_path):
+def test_a_page_time_of_zero_stays_on_the_first_page(tmp_path):
+    display = make_display(tmp_path, positions=14)
+    display._configManager.Set("splitflap.page_seconds", 0)
+    clock = with_clock(display)
+
+    display.write_flight_data(make_aircraft())
+    clock.now = 500.0
+    display.write_flight_data(make_aircraft())
+
+    assert len(display._driver.shown) == 1
+
+
+def test_a_missing_route_is_left_out_of_the_pages(tmp_path):
+    display = make_display(tmp_path, positions=14)
+    clock = with_clock(display)
+    aircraft = make_aircraft(origin=UNKNOWN, destination=UNKNOWN)
+
+    seen = []
+    for now in (0.0, 20.0, 40.0):
+        clock.now = now
+        display.write_flight_data(aircraft)
+        seen.append(text(display)[0])
+
+    # Two pages, not a blank one where the route would be.
+    assert seen == ["    ACA857    ", "  B789 CFVLQ  ", "    ACA857    "]
+
+
+def test_a_different_aircraft_starts_from_its_first_page(tmp_path):
+    display = make_display(tmp_path, positions=14)
+    clock = with_clock(display)
+
+    display.write_flight_data(make_aircraft())
+    clock.now = 25.0
+    display.write_flight_data(make_aircraft())
+    assert text(display)[0] == "   YYZ YVR    "
+
+    display.write_flight_data(make_aircraft(hex="c09999", flight="WJA123"))
+    assert text(display)[0] == "    WJA123    "
+
+
+def test_a_short_row_drops_what_does_not_fit_rather_than_truncating_it(tmp_path):
     display = make_display(tmp_path, positions=8)
+    clock = with_clock(display)
 
     display.write_flight_data(make_aircraft())
-
     assert text(display) == [" ACA857 "]
+
+    # "B789 CFVLQ" needs ten flaps; the type alone fits.
+    clock.now = 40.0
+    display.write_flight_data(make_aircraft())
+    assert text(display) == ["  B789  "]
+
+
+def test_details_do_not_repeat_a_registration_already_shown_as_the_ident(tmp_path):
+    display = make_display(tmp_path, rows=[14, 14, 14])
+
+    display.write_flight_data(make_aircraft(flight=UNKNOWN))
+
+    assert text(display) == ["    CFVLQ     ", "   YYZ YVR    ", "     B789     "]
 
 
 def test_an_unidentified_aircraft_falls_back_to_its_registration_then_its_hex(tmp_path):

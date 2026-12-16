@@ -5,28 +5,29 @@ import csv
 import random
 from datetime import datetime
 import pathlib
+from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
 from display.base_display import Display
-from models import Aircraft, StateInformation, WeatherForecast
+from models import Aircraft, StateInformation, WeatherForecast, UNKNOWN
 from utils.logs import GetLogger
+from utils.paths import (
+    AIRCRAFT_COLOURS_PATH as COLOUR_PATH,
+    FONT_BOLD_PATH,
+    FONT_REGULAR_PATH,
+    LOGO_DIR as LOGO_PATH,
+    WEATHER_MONO_DIR as WEATHER_PATH,
+)
 from utils.utils import svg_to_png, get_svg_filename_from_code
-
 
 try:
     import epaper
 except ImportError:
     epaper = None
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "..", "..", "data")
-FONT_BOLD_PATH = os.path.join(DATA_DIR, "fonts", "DejaVuSansMono-Bold.ttf")
-FONT_REGULAR_PATH = os.path.join(DATA_DIR, "fonts", "DejaVuSansMono.ttf")
-COLOUR_PATH = os.path.join(DATA_DIR, "aircraft_colours.csv")
-LOGO_PATH = os.path.join(DATA_DIR, "logos")
-WEATHER_PATH = os.path.join(DATA_DIR, "weather-mono")
 GENERIC_AIRLINE_CODE = "generic"
+TUNCATION_MARK = "..."
 
 # TODO: Overall some colours are placed here. We should fix this.
 COLOUR_GREEN = (0, 255, 0)
@@ -76,11 +77,10 @@ class EInkDisplay(Display):
         # TODO: We should provide a fallback here in case these can't be loaded.
         self._load_fonts()
 
-        # Setup the initial state machine.
-        # TODO: Throttle seconds needs to be configurable.
+        # Holds what's currently on the panel and if we need to update.
+        # This ensures we aren't just updating the screen.
         self._last_state = None
         self._last_update_time = 0
-        self._throttle_seconds = 90
 
         # Last, load the colour/livery cache into memory.
         self._load_aircraft_colour_list()
@@ -93,6 +93,10 @@ class EInkDisplay(Display):
         self._fontFlightLarge = ImageFont.truetype(FONT_BOLD_PATH, 54)
         self._fontFlightSmall = ImageFont.truetype(FONT_BOLD_PATH, 20)
         self._fontFlightTiny = ImageFont.truetype(FONT_BOLD_PATH, 14)
+        
+        # City names under the airport codes, largest first: a long name steps
+        # down a size before it is cut short.
+        self._fontRouteCity = [ImageFont.truetype(FONT_BOLD_PATH, size) for size in (20, 18, 16)]
 
         # Load fonts for the idle display.
         self._fontIdleTitle = ImageFont.truetype(FONT_BOLD_PATH, 32)
@@ -183,16 +187,36 @@ class EInkDisplay(Display):
  
     def _should_update_screen(self, new_state=None):
         """
-        Checks if the screen should be updated. This ensures we don't overload the screen.
-        Returns true if the state changes or if we hit a timeout.
+        True when `new_state` differs from what is on the panel.
+
+        There is no timer here any more. The controller hands both displays the
+        same paced frame (see DisplayGate), so a new state only arrives when
+        the shared interval allows one.
         """
-        current_time = time.time()
-        if self._last_state == new_state:
-            return False
-        if current_time - self._last_update_time < self._throttle_seconds:
-            return False
-        
-        return True
+        return self._last_state != new_state
+
+    def _fit_text(self, draw, text, fonts, max_width):
+        """
+        The largest of `fonts` that fits `text` into `max_width`. If none does,
+        the smallest, with the text cut short and TRUNCATION_MARK on the end.
+        Returns (text, font).
+        """
+        for font in fonts:
+            if draw.textlength(text, font=font) <= max_width:
+                return text, font
+
+        font = fonts[-1]
+        while text and draw.textlength(text + TRUNCATION_MARK, font=font) > max_width:
+            text = text[:-1]
+        return text.rstrip() + TRUNCATION_MARK, font
+
+    def _draw_centered_text(self, draw, text, font, centre_x, y, fill):
+        """
+        Fits the text in a specified box position
+        and ensures that it is centered.
+        """
+        width = draw.textlength(text, font=font)
+        draw.text((centre_x - width / 2, y), text, font=font, fill=fill)
 
     def _draw_perforation_line(self, draw, start_coord, end_coord, fill_colour=(100,100,100), dash=10, space=8, width=3):
         """
@@ -427,13 +451,21 @@ class EInkDisplay(Display):
         draw.text([stub_x + 20, 95], "FLIGHT RECEIPT", font=self._fontFlightTiny, fill=(0,0,0))
         self._draw_perforation_line(draw, (stub_x + 15, 120), (self._width - 15, 120), dash=4, space=4, width=1)
 
-    def _draw_ticket_main_section(self, draw, primary_colour, accent_colour, flight_num, airline_name, origin, dest):
+    def _draw_ticket_main_section(self, draw, primary_colour, accent_colour, flight_num, airline_name, origin, dest,
+                                      origin_city="", origin_name="", dest_city="", dest_name=""):
         """
         Draws the main section of the ticket. This includes the flight number, airline, origin and destination, and
         data columns at the bottom of the ticket.
+
+        The route is laid out as two columns, origin on the left and
+        destination on the right with the arrow between them. Under each
+        airport code go its city and its airport name, centred in that half of
+        the ticket. A city too wide for its half steps down a font size or two
+        and is then cut short; the airport name stays one line and is cut
+        short with "..." straight away.
         """
         main_width = self._get_main_ticket_width()
-    
+
         # Write the flight code and airline
         draw.text([35, 100], "FLIGHT NO:", font=self._fontFlightTiny, fill=(0,0,0))
         draw.text([35, 120], f"{flight_num}", font=self._fontFlightLarge, fill=(0,0,0))
@@ -441,31 +473,35 @@ class EInkDisplay(Display):
 
         # Write the route information box.
         draw.text([35, 230], "ROUTING:", font=self._fontFlightTiny, fill=(0,0,0))
-    
-        # Calculate the total width of Origin + Space + Arrow + Space + Destination
+
+        # Two columns either side of a centred arrow.
+        left, right = 20, main_width
+        middle = (left + right) / 2
+        arrow_width = 70
+        arrow_gap = 12
+        column_width = (right - left) / 2 - arrow_width / 2 - arrow_gap
+        origin_x = left + column_width / 2
+        dest_x = right - column_width / 2
+
         route_y = 250
-        arrow_width = 50
-        spacing = 30
-        origin_bbox = draw.textbbox((0, 0), origin, font=self._fontFlightLarge)
-        dest_bbox = draw.textbbox((0, 0), dest, font=self._fontFlightLarge)
-        origin_w = origin_bbox[2] - origin_bbox[0]
-        dest_w = dest_bbox[2] - dest_bbox[0]
-        total_route_width = origin_w + spacing + arrow_width + spacing + dest_w
-    
-        # Center the entire block in the main window
-        start_x = 10 + ((main_width - total_route_width) / 2)
+        self._draw_centered_text(draw, origin, self._fontFlightLarge, origin_x, route_y, (0,0,0))
         
-        # Draw Origin
-        draw.text([start_x, route_y], origin, font=self._fontFlightLarge, fill=(0,0,0))
-        
-        # Draw Vector Arrow
-        arrow_x = start_x + origin_w + spacing
-        arrow_y = route_y + 17 # Nudge arrow down slightly to align with text center
-        self._draw_block_arrow(draw, arrow_x, arrow_y, arrow_width, 30, accent_colour)
-        
-        # Draw Destination
-        dest_x = arrow_x + arrow_width + spacing
-        draw.text([dest_x, route_y], dest, font=self._fontFlightLarge, fill=(0,0,0))
+        # Draw the route arrow between the two ICAO/IATA codes.
+        self._draw_block_arrow(draw, middle - arrow_width / 2, route_y + 17, arrow_width, 30, accent_colour)
+        self._draw_centered_text(draw, dest, self._fontFlightLarge, dest_x, route_y, (0,0,0))
+
+        # City, then airport name, under each code. Black rather than the
+        # airline colour: small coloured text on the seven-colour panel loses
+        # too much contrast (WestJet's comes out green).
+        for city, name, centre_x in ((origin_city, origin_name, origin_x), (dest_city, dest_name, dest_x)):
+            y = route_y + 68
+            if city and city != UNKNOWN:
+                text, font = self._fit_text(draw, city.upper(), self._fontRouteCity, column_width)
+                self._draw_centered_text(draw, text, font, centre_x, y, (0,0,0))
+                y += 26
+            if name and name != UNKNOWN:
+                text, font = self._fit_text(draw, name.upper(), [self._fontFlightTiny], column_width)
+                self._draw_centered_text(draw, text, font, centre_x, y, (0,0,0))
 
     def _draw_ticket_bottom_section(self, draw, primary_colour, altitude, heading, gs):
         """
@@ -667,7 +703,10 @@ class EInkDisplay(Display):
 
     def write_flight_data(self, aircraft: Aircraft):
         # Check if we should update the screen before beginning.
-        flight_state = (aircraft.flight, aircraft.origin, aircraft.destination, aircraft.altitude, aircraft.heading, aircraft.speed, aircraft.type)
+        flight_state = (aircraft.flight, aircraft.origin, aircraft.destination,
+                        aircraft.origin_city, aircraft.origin_name,
+                        aircraft.destination_city, aircraft.destination_name,
+                        aircraft.altitude, aircraft.heading, aircraft.speed, aircraft.type)
         if self._should_update_screen(flight_state) is False:
             return
 
@@ -691,7 +730,10 @@ class EInkDisplay(Display):
 
         # Next draw the main part of the ticket frame
         # and other data columns.
-        self._draw_ticket_main_section(draw, primary_colour, accent_colour, aircraft.flight, airline_name, aircraft.origin, aircraft.destination)
+        self._draw_ticket_main_section(draw, primary_colour, accent_colour, aircraft.flight, airline_name,
+                                       aircraft.origin, aircraft.destination,
+                                       origin_city=aircraft.origin_city, origin_name=aircraft.origin_name,
+                                       dest_city=aircraft.destination_city, dest_name=aircraft.destination_name)
         self._draw_ticket_bottom_section(draw, primary_colour, aircraft.altitude, aircraft.heading, aircraft.speed)
 
         # Draw the ticket stub data.

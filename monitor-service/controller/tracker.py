@@ -16,6 +16,25 @@ from utils.logs import GetLogger
 # How long a hex may go unheard before we call the visit over.
 DEFAULT_CONTACT_GAP_SECONDS = 300
 
+# How long the displayed aircraft is kept on the display after readsb stops
+# reporting it. Reception is patchy at the edge of range and behind terrain, and
+# dropping the target on its first missed sweep is what made the display flick
+# between an aircraft, the idle screen and back again.
+DEFAULT_DISPLAY_HOLD_SECONDS = 60
+
+# Identity fields a lookup is allowed to fill in on an open contact.
+IDENTITY_FIELDS = (
+    "flight",
+    "registration",
+    "aircraft_type",
+    "origin",
+    "destination",
+    "origin_city",
+    "origin_name",
+    "destination_city",
+    "destination_name",
+)
+
 
 def _merge_identity(existing: str, incoming: str) -> str:
     """
@@ -53,6 +72,7 @@ class ContactTracker:
     def __init__(
         self,
         contact_gap_seconds: int = DEFAULT_CONTACT_GAP_SECONDS,
+        display_hold_seconds: float = DEFAULT_DISPLAY_HOLD_SECONDS,
         logger=None,
     ):
         # RLock, not Lock. Nothing re-enters today, but this class is about to
@@ -61,6 +81,7 @@ class ContactTracker:
         self._lock = threading.RLock()
 
         self.contact_gap_seconds = contact_gap_seconds
+        self.display_hold_seconds = max(0.0, float(display_hold_seconds))
         self.logger = logger if logger is not None else GetLogger("ContactTracker")
 
         self._contacts: Dict[str, Contact] = {}
@@ -153,18 +174,18 @@ class ContactTracker:
         Folds externally resolved identity into an open contact.
 
         Used by the controller after a FlightAware lookup. Accepts any of
-        flight / registration / aircraft_type / origin / destination and merges
-        them with the same stickiness rule as a sweep, so a lookup that comes
-        back UNKNOWN cannot erase what we already had.
+        IDENTITY_FIELDS (flight, registration, type, and the route's codes,
+        cities and airport names) and merges them with the same stickiness rule
+        as a sweep, so a lookup that comes back UNKNOWN cannot erase what we
+        already had.
 
         Returns True if the contact was still open.
         """
-        allowed = ("flight", "registration", "aircraft_type", "origin", "destination")
         with self._lock:
             contact = self._contacts.get(hex_code)
             if contact is None:
                 return False
-            for name in allowed:
+            for name in IDENTITY_FIELDS:    
                 if name in fields:
                     setattr(contact, name, _merge_identity(getattr(contact, name), fields[name]))
             return True
@@ -209,8 +230,8 @@ class ContactTracker:
                     self._merge_sweep(contact, aircraft, now)
                     events.append(ContactUpdated(contact, previous))
 
-            self._select_display_target(sweep, logs)
-
+            self._select_display_target(sweep, now, logs)
+            
             # The departure sweep must run even on an empty list, or contacts
             # would never close during quiet periods.
             for contact in self._sweep_departures(now):
@@ -272,6 +293,10 @@ class ContactTracker:
             aircraft_type=_merge_identity(UNKNOWN, aircraft.type),
             origin=_merge_identity(UNKNOWN, aircraft.origin),
             destination=_merge_identity(UNKNOWN, aircraft.destination),
+            origin_city=_merge_identity(UNKNOWN, aircraft.origin_city),
+            origin_name=_merge_identity(UNKNOWN, aircraft.origin_name),
+            destination_city=_merge_identity(UNKNOWN, aircraft.destination_city),
+            destination_name=_merge_identity(UNKNOWN, aircraft.destination_name),
         )
         self._contacts[aircraft.hex] = contact
         return contact
@@ -305,6 +330,10 @@ class ContactTracker:
         contact.aircraft_type = _merge_identity(contact.aircraft_type, aircraft.type)
         contact.origin = _merge_identity(contact.origin, aircraft.origin)
         contact.destination = _merge_identity(contact.destination, aircraft.destination)
+        contact.origin_city = _merge_identity(contact.origin_city, aircraft.origin_city)
+        contact.origin_name = _merge_identity(contact.origin_name, aircraft.origin_name)
+        contact.destination_city = _merge_identity(contact.destination_city, aircraft.destination_city)
+        contact.destination_name = _merge_identity(contact.destination_name, aircraft.destination_name)
 
     def _sweep_departures(self, now: float) -> List[Contact]:
         cutoff = now - self.contact_gap_seconds
@@ -318,53 +347,59 @@ class ContactTracker:
                 self._closest_hex = None
         return departed
 
-    def _select_display_target(self, sweep: List[Aircraft], logs: List[str]) -> None:
+    def _select_display_target(self, sweep: List[Aircraft], now: float, logs: List[str]) -> None:
         """
-        Sticky-closest selection, moved verbatim from Controller._pick_closest.
+        Sticky-closest selection.
 
         1. If nothing is currently displayed, pick the closest.
         2. If the currently displayed aircraft is still in range, keep it.
         3. Only switch when a new aircraft becomes *strictly* closer.
-        4. If the displayed aircraft leaves range, fall back to the closest.
+        4. If the displayed aircraft leaves range, fall back to the closest
+           (or to nothing, if the sky is empty).
 
-        "Still in range" means present in *this sweep*, not merely still an
-        open contact — a contact lingers for the whole gap window, and using
-        that here would freeze the display on an aircraft that has gone.
+        "Still in range" means heard within the last display_hold_seconds. A
+        receiver at the edge of its range misses sweeps all the time, and
+        dropping the target on the first one it missed is what made the
+        display flick away from an aircraft and straight back to it. The hold
+        is deliberately much shorter than the contact gap: a contact lingers
+        for the whole gap window, and holding that long would freeze the
+        display on an aircraft that has really gone.
 
         The comparison in rule 3 deliberately uses the target's distance as of
-        the previous cycle, which is what the original did (it read
-        state.current_aircraft before update_aircraft overwrote it). Comparing
-        against this sweep's distance instead would change which aircraft wins
-        and the E-Ink would start thrashing.
+        the previous cycle it was heard in. Comparing against this sweep's
+        distance instead would change which aircraft wins and the display
+        would start thrashing between two converging aircraft.
         """
-        if not sweep:
-            self._display_target_hex = None
-            self._display_target_distance = None
-            self._closest_hex = None
-            return
-
-        closest = sweep[0]
-        self._closest_hex = closest.hex
+        closest = sweep[0] if sweep else None
+        self._closest_hex = closest.hex if closest else None
 
         current_hex = self._display_target_hex
         current_distance = self._display_target_distance
 
+        if current_hex is not None and not self._held(current_hex, now):
+            previous_label = self._label_for_hex(current_hex)
+            if closest is None:
+                self._display_target_hex = None
+                self._display_target_distance = None
+                logs.append(f"Aircraft {previous_label} left range.")
+            else:
+                self._display_target_hex = closest.hex
+                self._display_target_distance = closest.distance
+                logs.append(
+                    f"Aircraft {previous_label} left range. "
+                    f"Switching to {self._label(closest)}."
+                )
+            return
+
+        if closest is None:
+            # Nothing heard this sweep, but the current target (if any) is
+            # inside its hold: leave the display alone.
+            return
+        
         if current_hex is None:
             self._display_target_hex = closest.hex
             self._display_target_distance = closest.distance
             logs.append(f"Displaying new aircraft: {self._label(closest)}")
-            return
-
-        still_in_range = any(ac.hex == current_hex for ac in sweep)
-
-        if not still_in_range:
-            previous_label = self._label_for_hex(current_hex)
-            self._display_target_hex = closest.hex
-            self._display_target_distance = closest.distance
-            logs.append(
-                f"Aircraft {previous_label} left range. "
-                f"Switching to {self._label(closest)}."
-            )
             return
 
         if closest.hex != current_hex and closest.distance < current_distance:
@@ -377,9 +412,16 @@ class ContactTracker:
             return
 
         # Keep the current aircraft; refresh the distance we compare against
-        # next cycle from this sweep's telemetry.
-        updated = next(ac for ac in sweep if ac.hex == current_hex)
-        self._display_target_distance = updated.distance
+        # next cycle from this sweep's telemetry. A target held through a
+        # missed sweep keeps the distance it was last heard at.
+        updated = next((ac for ac in sweep if ac.hex == current_hex), None)
+        if updated is not None:
+            self._display_target_distance = updated.distance
+    
+    def _held(self, hex_code: str, now: float) -> bool:
+        """Whether the target was heard recently enough to stay on the display."""
+        contact = self._contacts.get(hex_code)
+        return contact is not None and now - contact.last_seen <= self.display_hold_seconds
 
     def _label(self, aircraft: Aircraft) -> str:
         contact = self._contacts.get(aircraft.hex)

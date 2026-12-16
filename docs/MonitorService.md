@@ -58,21 +58,38 @@ costs zero model copies. External reads (`all_aircraft`, `contacts`,
 
 #### Best-known identity
 
-Identity arrives late and inconsistently: `_read_aircraft` hardcodes `"???"`
-(`models.UNKNOWN`) for type and registration, and FlightAware enrichment only
-fires once per contact. The last sweep is routinely *less* identified than what
-we knew mid-visit, so `flight`, `registration`, `aircraft_type`, `origin` and
-`destination` are **sticky** — the tracker keeps the best non-unknown value it
-has ever seen and never blindly overwrites with the latest sweep. Positional
-telemetry (lat, lon, altitude, speed, heading, distance, bearing) always takes
-the latest value.
+Identity arrives late and inconsistently: readsb sends no type or
+registration (those come from the aircraft database, when it knows the hex),
+the callsign is often missing for the first sweeps or for the whole visit, and
+the route only ever comes from FlightAware. The last sweep is routinely *less*
+identified than what we knew mid-visit, so the fields in `IDENTITY_FIELDS` —
+`flight`, `registration`, `aircraft_type`, `origin`, `destination` and the
+airport city and name for each end — are **sticky**: the tracker keeps the best
+non-unknown value it has ever seen and never blindly overwrites with the latest
+sweep. Positional telemetry (lat, lon, altitude, speed, heading, distance,
+bearing) always takes the latest value.
 
-A consequence worth exploiting: enrichment is now a per-*contact* event rather
-than a per-sweep one. `Controller._on_tracker_event` calls FlightAware when a
-contact opens with an unresolved route (retrying on the first update where a
-callsign appears), and the answer sticks for the rest of the visit. This makes
-the TTL cache in `flightaware.py` largely redundant; it is left in place but no
-longer load-bearing.
+A consequence worth exploiting: enrichment is a per-*contact* event rather than
+a per-sweep one. `RouteEnricher` (`controller/enrichment.py`) subscribes to the
+tracker and looks the route up while a contact's origin or destination is
+unknown, and the answer sticks for the rest of the visit:
+
+1. **Flight number first, then registration.** A contact with neither has
+   nothing to ask by, so it waits; one that gains a callsign or registration
+   later in the visit is looked up then. A registration identical to the
+   callsign (a GA aircraft squawking its tail number) is only asked once.
+2. **An attempt counts once it has an answer.** A `FOUND` resolves the visit
+   and a `NOT_FOUND` moves on to the next ident. An `ERROR` (no API key, 429,
+   5xx, timeout, unreadable JSON) records nothing, so the same ident is asked
+   again after a backoff of 30 s doubling to at most 5 minutes. Recording the
+   attempt before the call is what used to make a single transient failure
+   cost the whole visit its route.
+3. **A new visit starts over.** `ContactClosed` drops the per-hex state.
+
+An aircraft looked up by registration has no callsign, so the enricher also
+fills `flight` from the route's ident when the contact has none. The TTL cache
+in `flightaware.py` still answers repeat questions for free (a flight seen on
+consecutive days, or two visits close together).
 
 #### The event contract
 
@@ -108,10 +125,21 @@ orchestrator side effect. All four rules are preserved exactly:
 3. Switch only when another is *strictly* closer.
 4. Fall back to the closest when the current one leaves range.
 
-Two details that a rewrite would quietly break: "still in range" means present
-in *this sweep*, not merely still an open contact; and rule 3 compares against
-the target's distance as of the *previous* cycle. That one-cycle hysteresis is
-what stops the E-Ink thrashing between two converging aircraft.
+"Still in range" means heard within `display.hold_seconds` (default 60), not
+merely still an open contact. A receiver at the edge of its range misses sweeps
+all the time, and dropping the target on the first missed sweep is what made
+the display flick away from an aircraft and straight back. The hold is
+deliberately far shorter than the contact gap, which would freeze the display
+on an aircraft that has really gone. A held target keeps the distance it was
+last heard at, so a strictly closer aircraft still takes over (rule 3), and an
+empty sweep keeps a held target up rather than blanking the screen.
+
+Rule 3 compares against the target's distance as of the *previous* cycle it was
+heard in. That one-cycle hysteresis is what stops the display thrashing between
+two converging aircraft.
+
+This is *which aircraft is the target*. How often the screen may follow it is
+the display gate's job (see controller.py).
 
 #### Known behaviour
 
@@ -202,6 +230,29 @@ The entry point of the application. It utilizes Python's threading module to sol
 * **Daemon Thread:** Runs the FastAPI web server (uvicorn) on port 8000,
   listening for React dashboard requests.
 
+#### The display gate
+
+The tracker can change its target on any sweep; the screens should not.
+`DisplayGate` (`controller/display_gate.py`) sits between
+`tracker.current_display_target` and the active driver, and both drivers — the
+E-Ink and the split-flap — get the same snapshot from it, so they keep the same
+pace:
+
+* **A different aircraft, or a different identity** (callsign, type,
+  registration, route) is shown only once `display.refresh_seconds` (default
+  120) has passed since the last change. Going to the idle screen, and back,
+  waits the same interval; the first frame after start-up does not wait.
+* **Details filling in** — the same aircraft, where every change is a `???`
+  becoming a value (the route arriving from FlightAware, the type from the
+  database) — go out at once, and do not restart the interval.
+* **Altitude, heading and speed** for the aircraft already shown are refreshed
+  at most every `display.telemetry_refresh_seconds` (default 300; 0 never
+  redraws for telemetry alone).
+
+Between those, the gate hands back the same snapshot, and each driver redraws
+only when what it would show has changed. All three settings are read every
+cycle, so a change from the dashboard applies without a restart.
+
 #### Telemetry is normalised in the model, not the parsers
 
 `Aircraft` declares `altitude`, `speed` and `heading` as `int`, and the feeds do
@@ -283,19 +334,63 @@ aircraft, closest approach and which aircraft made it, and busiest hour. All
 computed **in SQL**: never make a client page through thousands of contacts to
 work out "closest approach today".
 
+### paths.py (Where the shared files live)
+
+`data/` at the top of the repo is shared by the service and the dashboard.
+`utils/paths.py` resolves it once, from its own location, and every module
+takes its paths from there: fonts, logos, weather icons, aircraft colours, the
+aircraft database and `history.db`. Before this, the database path was built
+relative to the service's folder, so the service looked for
+`monitor-service/data/aircraft_database.csv`, found nothing, and every aircraft
+came out `???`.
+
 ### aircraft_database.py (Local Caching)
 
-Manages the OpenSky Network aircraft database. Loads the CSV of ADS-B hex codes in `data/aircraft_database.csv` and uses that to get aircraft types and tail numbers locally instead of hitting the FlightAware API for every flight.
+Looks up an ICAO hex in the OpenSky Network aircraft database
+(`data/aircraft_database.csv`) for its type and registration, so neither costs a
+FlightAware call.
+
+* **Loaded in the background.** Half a million rows take a while on a Pi
+  Zero 2 W; lookups come back unknown until the load finishes rather than
+  holding up the first sweep.
+* **Compact in memory.** Rows with neither a registration nor a type are
+  skipped, and each entry is an integer key and one `"REG\tTYPE"` string —
+  about 60 MB rather than the ~170 MB a dict per row costs, on a board with
+  512 MB.
+* **Either quoting style.** Older exports quote with `"`, newer ones with `'`;
+  the quote character is sniffed from the header.
+* **Updates go to a separate file.** `POST /api/update-db` downloads from
+  `aircraft_database.url` to a temporary file next to the database, checks it
+  parses into at least 10,000 aircraft, and only then moves it into place as
+  `data/aircraft_database.downloaded.csv` (gitignored) and reloads. A failed or
+  truncated download leaves the current database in use. When the downloaded
+  file exists it is preferred over the bundled one, so a `git pull` never
+  conflicts with an update; delete it to go back to the bundled copy.
 
 ### flightaware.py (External Routing)
 
-Wraps the FlightAware AeroAPI.
+Wraps the FlightAware AeroAPI `GET /flights/{ident}` for the route, which raw
+ADS-B does not carry.
 
-Used exclusively to fetch Origin/Destination IATA codes (e.g., YOW -> LHR), as this data is not broadcasted via raw ADS-B.
+* `LookupRoute(ident, identType)` asks by flight number, or with
+  `ident_type=registration` by tail number (dashes removed: `C-FRSA` is asked as
+  `CFRSA`). It returns `FOUND` with a `Route`, `NOT_FOUND`, or `ERROR`, so the
+  caller can tell "FlightAware has nothing" from "FlightAware did not answer".
+  429, 5xx, timeouts and unreadable JSON are errors; other 4xx and a list with
+  no usable flight are not-found.
+* **Picking the flight.** The response lists several days of flights under the
+  same ident. The one airborne now (departed, not landed, latest departure
+  first) wins; otherwise the scheduled departure nearest now, within 12 hours.
+  Cancelled flights are skipped. Taking the first entry, as before, could show
+  tomorrow's flight.
+* **Airport codes** are the IATA code, or the ICAO code when an airport has no
+  IATA code (small fields such as CNU8), so they no longer come out `???`. The
+  airport's city and name come back with them for the E-Ink ticket.
+* Every request has a 10 second timeout, so a stalled connection cannot hold
+  the hardware loop.
 
-Includes a Time-To-Live (TTL) memory cache. Since enrichment moved to
-contact-open this is largely redundant, but it is kept as a cheap safety net for
-repeated visits by the same flight number.
+Includes a time-to-live memory cache per ident, `flightaware.cache_ttl` (default
+3600 seconds).
 
 ### logs.py (Two handlers, split by level and destination)
 
@@ -360,7 +455,7 @@ the design, not a default.
    after start-up worked and every one after it failed.
 
    `_writeToScreen` returns whether the panel took the image, and
-   `write_no_flight` / `write_flight_data` record their throttle state only on
+   `write_no_flight` / `write_flight_data` record what they drew only on
    a `True`. That is load bearing: `_should_update_screen` refuses a repeat of
    the same state, so recording a failed write would suppress every retry until
    the aircraft changed, turning one bad write into a frozen panel. Panel
@@ -369,16 +464,40 @@ the design, not a default.
    `Hardware loop error` and a display fault should not look like a fault in
    the radar sweep.
 
-   Note that `_throttle_seconds` is 90 on the E-Ink driver, so a newly acquired
-   flight can take up to a minute and a half to appear. That is deliberate — a
+   The driver has no timer of its own any more: it redraws whenever what it
+   would show changes, and the display gate decides how often that can be. A
    full seven-colour refresh takes most of half a minute and the panel has a
-   finite number of them in it.
+   finite number of them in it, which is why the gate's interval defaults to
+   two minutes.
+
+   **The route block.** Under each airport code sit the city, in capitals, and
+   the airport name beneath it, in a column of their own either side of the
+   arrow. Each line is one line only: the city drops a size or two to fit
+   (`FORT LAUDERDALE`), and the airport name is cut with `...` rather than
+   wrapped (`OTTAWA MACDONALD-CARTI...`). Both are black: on the seven-colour
+   panel, small coloured text cannot be dithered and loses its contrast.
+   Unknown values are left blank rather than drawn as `???`.
 
 2. splitflap_display.py: `SplitFlapDisplay`, the `Display` implementation for the mechanical
-split-flap. It holds a `SplitFlapDriver` and decides what to put on it: the longest layout that
-fits the configured flaps — logo flap and flight number, route, type — leaving altitude and speed
-off, because they change every sweep and here every change is a row of flaps turning over. It
-also owns the calibration state (see below).
+split-flap. It holds a `SplitFlapDriver` and decides what to put on it, leaving altitude and
+speed off, because they change every sweep and here every change is a row of flaps turning
+over. It also owns the calibration state (see below).
+
+   A flight has three things to say: its **flight number** (logo flap and
+   number), its **route** (`YOW-LHR`), and the **aircraft** (type and
+   registration). How they share the display depends on its rows:
+
+   * As many rows as pieces, or more: everything at once, and nothing moves
+     until the gate hands over a different flight.
+   * One row: the row pages through flight number, route and aircraft.
+   * Two rows: the flight number stays on the top row and the second pages
+     through route and aircraft.
+
+   A page is up for `splitflap.page_seconds` (default 20; 0 stays on the first
+   page). Paging is separate from changing the flight: the flight shown changes
+   only when the display gate allows it, and a new flight starts again from its
+   first page. Within each page the longest wording that fits the row is used,
+   falling back to shorter ones (`B789 CFVLQ`, then `B789`).
 
 The display itself is the `splitflap/` package, which knows nothing about aircraft:
 
@@ -411,6 +530,12 @@ so re-running the installer never overwrites a configured appliance.
 | `radar.home_lat` / `radar.home_lon` | `0.0` | Where the receiver is. Every distance and bearing is computed from here, and the tracker shows whichever aircraft is closest, so an error here shows the wrong aircraft rather than merely misplacing it on the radar. `scripts/flash.sh` collects this and `os/setup.sh` seeds it on first boot; the defaults put the receiver in the Atlantic |
 | `radar.max_range_nm` | 50 | Aircraft further away than this are dropped on read |
 | `eink.rotate_180` | `true` | Turns the finished image 180 degrees on its way to the panel. On by default: the case in this repo holds the panel upside down. Set `false` for a panel mounted the other way up, or a bare one on the bench |
+| `display.refresh_seconds` | 120 | Shortest time between showing one flight and the next, on both displays |
+| `display.hold_seconds` | 60 | How long the displayed aircraft stays the target after the receiver stops hearing it |
+| `display.telemetry_refresh_seconds` | 300 | How often altitude, heading and speed are redrawn for the aircraft already shown; 0 never redraws for them alone |
+| `flightaware.url` / `flightaware.api_key` | `""` | AeroAPI base URL and key. Without a key no lookup is made and routes stay blank |
+| `flightaware.cache_ttl` | 3600 | Seconds a route answer is reused |
+| `aircraft_database.url` | OpenSky CSV | Where `POST /api/update-db` downloads the aircraft database from |
 | `history.contact_gap_seconds` | 300 | How long a hex may go unheard before the visit is closed |
 | `history.flush_seconds` | 300 | Backstop flush interval for open contacts |
 | `history.retention_days` | 90 | Contacts older than this are rolled into `daily_stats` and deleted |
@@ -420,13 +545,15 @@ so re-running the installer never overwrites a configured appliance.
 | `splitflap.rows` | `[]` | How the channels are grouped into rows of flaps, e.g. `[14, 14, 14]`; empty is one row |
 | `splitflap.channels` | `[]` | One `{channel, charset}` per flap, left to right then top to bottom |
 | `splitflap.charsets` | two | The flaps on each kind of spool, in the order they fall. Multi-character names are logo flaps (`{ACA}`) |
+| `splitflap.page_seconds` | 20 | How long each page of a flight is up, when the rows cannot show it all at once |
 | `splitflap.auto_rehome` | on | Re-home modules that fall into `SENSOR_ERROR`, rate limited |
 | `splitflap.calibration.calibrated` | `false` | Set once home offsets have been saved to the display's flash |
 
-The Settings UI exposes the FlightAware and radar keys; the rest are edited in
-the file. `log_level`, `history.contact_gap_seconds`, `history.flush_seconds`
-and `history.retention_days` are applied to the live objects on save rather
-than requiring a restart.
+The Settings UI exposes the FlightAware, radar, history and display timing
+keys; the rest are edited in the file. `log_level`, `history.contact_gap_seconds`,
+`history.flush_seconds` and `history.retention_days` are applied to the live
+objects on save, and the `display.*` timings and `splitflap.page_seconds` are
+read every cycle, so none of these needs a restart.
 
 ### Split-flap calibration
 
@@ -483,3 +610,12 @@ fractional speeds and tracks, `"ground"`, absent fields -- through the real
 exercised without starting displays or the FlightAware client.
 `tests/test_eink_display.py` drives the panel through a fake, so the rotation
 and image handling are checked without hardware.
+
+`tests/test_display_gate.py` runs the gate on a supplied clock: the interval,
+fill-ins, telemetry refresh and idle. `tests/test_route_enrichment.py` drives a
+real tracker against a fake FlightAware client, so the order of idents, the
+backoff after errors and the reset between visits are checked without the
+network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
+and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
+`tests/test_aircraft_database.py` loads the real bundled CSV, so a path or
+format mistake fails a test rather than turning every aircraft into `???`.

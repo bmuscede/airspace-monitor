@@ -5,21 +5,25 @@ import threading
 import uvicorn
 from typing import List, Optional
 
+from controller.display_gate import (
+    DEFAULT_REFRESH_SECONDS,
+    DEFAULT_TELEMETRY_REFRESH_SECONDS,
+    DisplayGate,
+)
+from controller.enrichment import RouteEnricher
 from controller.state import SystemState
-from controller.tracker import ContactTracker
-from data.aircraft_database import AircraftDatabase
+from controller.tracker import ContactTracker, DEFAULT_DISPLAY_HOLD_SECONDS
+from data.aircraft_database import AircraftDatabase, DEFAULT_DB_URL
 from data.flightaware import FlightAwareClient
 from data.history import HistoryStore
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
 from utils.config import ConfigManager
 from utils.logs import GetLogger, SetLogLevel
+from utils.paths import AIRCRAFT_DB_PATH, AIRCRAFT_DB_UPDATE_PATH, HISTORY_DB_PATH
 from utils.utils import haversine, bearing
 from models import (
     Aircraft,
-    ContactClosed,
-    ContactOpened,
-    ContactUpdated,
     StateInformation,
     SystemStateSnapshot,
     UNKNOWN,
@@ -28,15 +32,6 @@ from models import (
 
 # Path to the readsb aircraft JSON feed.
 AIRCRAFT_JSON_PATH = "/run/readsb/aircraft.json"
-
-# Shared data directory (fonts, logos, aircraft database, contact history).
-DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data")
-
-# Path to the local aircraft ICAO database CSV.
-AIRCRAFT_DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "aircraft_database.csv")
-
-# Path to the contact history database.
-HISTORY_DB_PATH = os.path.join(DATA_DIR, "history.db")
 
 # Sleep intervals.
 DEV_MODE_SLEEP=30
@@ -61,8 +56,21 @@ class Controller:
         self.state = SystemState()
         self.tracker = ContactTracker(
             contact_gap_seconds=self.configManager.Get("history.contact_gap_seconds", 300),
+        display_hold_seconds=self._display_hold_seconds(),
         )
-        self.aircraftDB = AircraftDatabase(AIRCRAFT_DB_PATH)
+
+        # Paced by one gate so the E-Ink and the split-flap change together.
+        self.displayGate = DisplayGate()
+        self._apply_display_settings()
+
+        # Loaded in the background: half a million rows take a while on a Pi,
+        # and lookups simply come back unknown until they are in.
+        self.aircraftDB = AircraftDatabase(
+            AIRCRAFT_DB_PATH,
+            updatePath=AIRCRAFT_DB_UPDATE_PATH,
+            url=self.configManager.Get("aircraft_database.url", DEFAULT_DB_URL),
+            background=True,
+        )
         self.flightAwareClient = FlightAwareClient(
             apiKey=self.configManager.Get("flightaware.api_key", ""),
             apiURL=self.configManager.Get("flightaware.url", ""),
@@ -83,13 +91,10 @@ class Controller:
             contacts_provider=lambda: self.tracker.contacts,
         )
         self.tracker.subscribe(self.history.handle_event)
-        self.tracker.subscribe(self._on_tracker_event)
 
-        # Hexes we have already attempted a FlightAware route lookup for during
-        # the current visit. Enrichment is now a per-contact event rather than
-        # a per-cycle one, which is what makes the TTL cache in flightaware.py
-        # largely redundant.
-        self._route_lookups_attempted = set()
+         # Route lookups: once per visit, by callsign and then by registration.
+        self.routeEnricher = RouteEnricher(self.flightAwareClient, self.tracker)
+        self.tracker.subscribe(self.routeEnricher.handle_event)
 
         # Shutdown coordination. Shutdown() can arrive from a signal handler,
         # FastAPI's shutdown event, or /api/shutdown, so it has to be
@@ -186,18 +191,21 @@ class Controller:
                         ac.type = info.get("type", UNKNOWN)
                         ac.reg = info.get("reg", UNKNOWN)
 
+                # Pick up display timing changed from the dashboard.
+                self._apply_display_settings()
+
                 # Advance the air picture. This opens and closes contacts and
-                # dispatches events to HistoryStore and _on_tracker_event,
-                # which is where route enrichment is triggered.
+                # dispatches events to HistoryStore and the RouteEnricher,
+                # which is where route lookups are triggered.
                 self.tracker.update(aircraft_list)
                 self.state.last_update = self.tracker.last_update
 
                 # Housekeeping: backstop flush and the daily retention pass.
                 # Two timestamp comparisons unless something is actually due.
                 self.history.Tick()
-
-                # Push to the active display.
-                self._push_to_display(self.tracker.current_display_target)
+                
+                # Push to the active display, at the pace the gate allows.
+                self._push_to_display(self.displayGate.select(self.tracker.current_display_target))
 
                 # Figure out our sleep time.
                 # Sleep for longer in dev mode versus regular hardware run.
@@ -219,42 +227,19 @@ class Controller:
         # flush. Every other shutdown route just asks and waits.
         self._finalize()
 
-    def _on_tracker_event(self, event) -> None:
+    def _display_hold_seconds(self) -> float:
+        return seconds_setting(self.configManager.Get("display.hold_seconds"), DEFAULT_DISPLAY_HOLD_SECONDS)
+        
+    def _apply_display_settings(self) -> None:
         """
-        Triggers FlightAware route enrichment once per contact.
-
-        Route lookups used to run every cycle for whichever aircraft was on the
-        display. Now that contacts persist across sweeps and identity is sticky,
-        one lookup per visit is enough: the resolved origin/destination is
-        merged into the contact and survives every subsequent sweep that comes
-        back as UNKNOWN.
-
-        A contact frequently opens before its callsign resolves, so we also
-        retry on the first update where a flight number appears.
+        Copies the display timing out of config.json. Runs every cycle, so a
+        change saved from the dashboard takes effect without a restart.
         """
-        if isinstance(event, ContactClosed):
-            self._route_lookups_attempted.discard(event.contact.hex)
-            return
-
-        if not isinstance(event, (ContactOpened, ContactUpdated)):
-            return
-
-        contact = event.contact
-        if contact.hex in self._route_lookups_attempted:
-            return
-        if contact.flight == UNKNOWN:
-            return
-        if contact.origin != UNKNOWN and contact.destination != UNKNOWN:
-            return
-
-        self._route_lookups_attempted.add(contact.hex)
-        try:
-            origin, destination = self.flightAwareClient.GetRoute(contact.flight)
-        except Exception as e:
-            self.logger.error(f"Route lookup failed for {contact.flight}: {e}")
-            return
-
-        self.tracker.apply_identity(contact.hex, origin=origin, destination=destination)
+        self.tracker.display_hold_seconds = self._display_hold_seconds()
+        self.displayGate.refresh_seconds = seconds_setting(
+            self.configManager.Get("display.refresh_seconds"), DEFAULT_REFRESH_SECONDS)
+        self.displayGate.telemetry_refresh_seconds = seconds_setting(
+            self.configManager.Get("display.telemetry_refresh_seconds"), DEFAULT_TELEMETRY_REFRESH_SECONDS)
 
     def _read_aircraft(self) -> List[Aircraft]:
         """
