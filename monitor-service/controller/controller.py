@@ -130,9 +130,9 @@ class Controller:
         """
         self.logger.info("Starting Airspace Monitor controller...")
 
-        # Wire up the API module with a reference to this controller.
+        # Hand the API's routes a reference to this controller.
         import controller.api
-        controller.api.controller = self
+        controller.api.AttachController(self)
 
         self._install_signal_handlers()
 

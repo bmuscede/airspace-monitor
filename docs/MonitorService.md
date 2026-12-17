@@ -305,9 +305,26 @@ The systemd unit sets `TimeoutStopSec=30`, comfortably above the 10s shutdown
 timeout plus one hardware cycle. Dropping it below ~15s risks a SIGKILL
 mid-flush, which shows up as `closed = 0` orphans on the next start.
 
-### api.py (The Web Interface)
+### api.py and routes/ (The Web Interface)
 
-Defines the REST endpoints consumed by the React dashboard.
+`api.py` assembles the FastAPI app (CORS, the shutdown hook) and mounts one
+router per area of the dashboard from `controller/routes/`:
+
+| Router | Paths |
+| --- | --- |
+| `live.py` | `/api/flights`, `/api/state`, `/api/mode` |
+| `config.py` | `/api/config` |
+| `history.py` | `/api/history/*` |
+| `network.py` | `/api/wifi` |
+| `system.py` | `/api/git-pull`, `/api/update-db`, `/api/restart-service`, `/api/shutdown` |
+| `logs.py` | `/api/logs` |
+
+Each router is tagged with its area, so FastAPI's `/docs` page groups the
+endpoints the same way. Routes reach the running Controller through the
+`ControllerDep` dependency (`routes/deps.py`), which reads what
+`Controller.Run()` attached with `api.AttachController()`. A test can therefore
+serve the app with a stand-in controller and nothing else
+(`tests/test_api_routes.py`, which also pins the route table).
 
 Some examples of the API are as follows:
 * GET /api/flights: Returns active overhead flights.

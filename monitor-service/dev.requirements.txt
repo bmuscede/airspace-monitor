@@ -1,2 +1,5 @@
 # Development-only dependencies. Not installed on the Pi by os/setup.sh.
 pytest==8.4.2
+# Transport for FastAPI's TestClient in tests/test_api_*.py (Starlette 1.x
+# deprecates the original httpx package in favour of httpx2).
+httpx2==2.18.1
