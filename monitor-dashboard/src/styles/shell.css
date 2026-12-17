@@ -1,0 +1,232 @@
+/*
+ * The shell: sidebar (with one level of sub-pages), the collapsed rail and its
+ * fly-out menus, the theme switch, and the wordmark.
+ *
+ * am- classes are the design system's Sidebar; ax- classes are the redesign's
+ * additions on top of it (sub-pages, rail menus, theme switch).
+ */
+
+@layer components {
+  /* ------------------------------------------------------------ Sidebar */
+  .am-nav {
+    position: relative; z-index: var(--z-shell);
+    display: flex; flex-direction: column; flex-shrink: 0;
+    width: var(--nav-width); height: 100%;
+    background: var(--layer-1); border-right: 1px solid var(--border-subtle);
+    transition: width 160ms ease;
+  }
+  .am-nav--collapsed { width: var(--rail-width); }
+  .am-nav__brand {
+    display: flex; align-items: center; gap: var(--space-3);
+    height: 64px; padding: 0 var(--space-3); flex-shrink: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .am-nav__text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .am-nav__status {
+    display: flex; flex-direction: column; gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .am-nav__status-row { display: flex; align-items: center; justify-content: space-between; height: 24px; gap: var(--space-2); }
+  .am-nav__status-name { color: var(--ink-muted); }
+  .am-nav__status-value { display: inline-flex; align-items: center; gap: var(--space-2); text-transform: uppercase; }
+  .am-nav__groups {
+    flex: 1; overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; gap: var(--space-4);
+    padding: var(--space-4) var(--space-2);
+  }
+  .am-nav__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .am-nav__item {
+    display: flex; align-items: center; gap: var(--space-3);
+    width: 100%; height: var(--control-md); padding: 0 var(--space-3);
+    border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--ink-muted);
+    cursor: pointer; text-align: left;
+  }
+  .am-nav__item:not(:disabled):hover { background: var(--layer-2); color: var(--ink); }
+  .am-nav__item[aria-current="page"],
+  .am-nav__item[aria-current="page"]:not(:disabled):hover { background: var(--layer-3); color: var(--ink); font-weight: 600; }
+  .am-nav__item[aria-current="page"] .am-nav__icon { color: var(--signal); }
+  .am-nav__item:disabled { color: var(--ink-disabled); cursor: not-allowed; }
+  .am-nav__foot { padding: var(--space-2); border-top: 1px solid var(--border-subtle); }
+  .am-nav--collapsed .am-nav__text,
+  .am-nav--collapsed .am-nav__status-name { display: none; }
+  .am-nav--collapsed .am-nav__brand { justify-content: center; }
+  .am-nav--collapsed .am-nav__item { justify-content: center; padding: 0; }
+  /* The rail keeps only navigation: service and receiver status show with the full sidebar. */
+  .am-nav--collapsed .am-nav__status { display: none; }
+
+  /* ------------------------------------------------------------ Wordmark */
+  .ax-wordmark { display: inline-flex; align-items: center; gap: 0.75em; font-size: 16px; line-height: 1; }
+  .ax-wordmark__mark {
+    flex-shrink: 0; width: 2em; height: 2em;
+    background: var(--signal);
+    -webkit-mask: url("../assets/airspace-mark.svg") center / contain no-repeat;
+    mask: url("../assets/airspace-mark.svg") center / contain no-repeat;
+  }
+  .ax-wordmark__text { display: flex; flex-direction: column; align-items: stretch; flex: 0 0 auto; }
+  .ax-wordmark__name {
+    margin-right: -0.16em;
+    font-family: var(--font-sans); font-size: 1em; line-height: 1; font-weight: 600;
+    letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink);
+  }
+  .ax-wordmark__sub {
+    display: flex; align-items: center; gap: 0.6em;
+    margin-top: 0.4em;
+    font-family: var(--font-mono); font-size: 0.625em; line-height: 1; font-weight: 500;
+    letter-spacing: 0.3em; text-transform: uppercase; color: var(--signal);
+  }
+  .ax-wordmark__sub::after {
+    content: ""; flex: 1 1 auto; min-width: 1em; height: 1px;
+    background: currentColor; opacity: 0.6;
+  }
+  /* In the sidebar's brand slot: 16px name over a 10px rule-ended subtitle. */
+  .am-nav__brand .ax-wordmark__mark { width: 32px; height: 32px; }
+  .am-nav__brand .ax-wordmark__sub { font-size: 10px; margin-top: 6px; }
+  .am-nav--collapsed .am-nav__brand .ax-wordmark__text { display: none; }
+
+  /* ------------------------------------------------------- Theme switch */
+  /* The switch sits over a gap opened in the sidebar's foot, above Collapse. */
+  .ax-navwrap { position: relative; flex-shrink: 0; display: flex; height: 100%; }
+  .ax-navwrap .am-nav__foot { padding-top: calc(var(--space-2) + var(--control-md) + var(--space-1)); }
+  .ax-theme {
+    position: absolute; left: 0; right: 0; z-index: calc(var(--z-shell) + 1);
+    bottom: calc(var(--space-2) + var(--control-md) + var(--space-1)); height: var(--control-md);
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+    padding: 0 calc(var(--space-2) + var(--space-3));
+  }
+  .ax-theme__label { color: var(--ink-muted); white-space: nowrap; }
+  .ax-navwrap:has(.am-nav--collapsed) .ax-theme { justify-content: center; padding: 0; }
+  .ax-navwrap:has(.am-nav--collapsed) .ax-theme__label { display: none; }
+  .ax-theme__switch {
+    --ax-track-w: 52px; --ax-track-h: 28px; --ax-thumb: 22px; --ax-icon: 14px;
+    display: inline-flex; padding: 0; border: 0; background: none; cursor: pointer; color: var(--ink);
+  }
+  .ax-navwrap:has(.am-nav--collapsed) .ax-theme__switch { --ax-track-w: 40px; --ax-track-h: 24px; --ax-thumb: 18px; --ax-icon: 12px; }
+  .ax-theme__switch:focus-visible { outline: none; }
+  .ax-theme__switch:focus-visible .ax-theme__track { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ax-theme__track {
+    position: relative; display: block; box-sizing: border-box;
+    width: var(--ax-track-w); height: var(--ax-track-h);
+    border-radius: var(--radius-full); background: var(--layer-3); border: 1px solid var(--border-strong);
+    transition: background-color 240ms ease, border-color 240ms ease;
+  }
+  .ax-theme__switch:hover .ax-theme__track { border-color: var(--ink-muted); }
+  /* The faint icon on the free end of the track says what the switch goes to. */
+  .ax-theme__ghost {
+    position: absolute; top: 50%; display: flex; color: var(--ink-muted);
+    transform: translateY(-50%); transition: opacity 240ms ease;
+  }
+  .ax-theme__ghost svg { width: calc(var(--ax-icon) - 2px); height: calc(var(--ax-icon) - 2px); }
+  .ax-theme__ghost--sun { left: calc((var(--ax-track-h) - var(--ax-icon)) / 2); }
+  .ax-theme__ghost--moon { right: calc((var(--ax-track-h) - var(--ax-icon)) / 2); }
+  .ax-theme__switch[aria-checked="true"] .ax-theme__ghost--moon,
+  .ax-theme__switch[aria-checked="false"] .ax-theme__ghost--sun { opacity: 0; }
+  .ax-theme__thumb {
+    position: absolute; top: 50%; left: 2px;
+    width: var(--ax-thumb); height: var(--ax-thumb);
+    display: grid; place-items: center;
+    border-radius: var(--radius-full); background: var(--ink); color: var(--layer-1);
+    transform: translate(0, -50%);
+    transition: transform 280ms cubic-bezier(0.3, 1.3, 0.5, 1), background-color 240ms ease;
+  }
+  .ax-theme__switch[aria-checked="true"] .ax-theme__thumb {
+    transform: translate(calc(var(--ax-track-w) - var(--ax-thumb) - 6px), -50%);
+  }
+  .ax-theme__icon {
+    grid-area: 1 / 1; display: flex;
+    transition: transform 280ms cubic-bezier(0.3, 1.3, 0.5, 1), opacity 200ms ease;
+  }
+  .ax-theme__icon svg { width: var(--ax-icon); height: var(--ax-icon); }
+  .ax-theme__switch[aria-checked="true"] .ax-theme__icon--sun { opacity: 0; transform: rotate(90deg) scale(0.4); }
+  .ax-theme__switch[aria-checked="false"] .ax-theme__icon--moon { opacity: 0; transform: rotate(-90deg) scale(0.4); }
+
+  /* ------------------------------------------------- Sidebar sub-pages */
+  /* One level of pages under Dashboard, History and Settings. A section is open
+     while you are in it; its chevron opens or closes it by hand. On the rail,
+     each item opens a small menu of its pages beside it. */
+  .ax-nav__sec { position: relative; }
+  .ax-nav__row { position: relative; }
+  .ax-nav__row > .am-nav__item { padding-right: calc(var(--control-sm) + var(--space-2)); }
+  .ax-nav__chev {
+    position: absolute; top: 4px; right: 4px; width: var(--control-sm); height: var(--control-sm); padding: 0;
+    display: grid; place-items: center; border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--ink-muted); cursor: pointer;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  .ax-nav__chev:hover { background: var(--layer-3); color: var(--ink); }
+  .ax-nav__chev:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .ax-nav__chev svg { transition: transform 160ms ease; }
+  .ax-nav__sec[data-open="false"] .ax-nav__chev svg { transform: rotate(-90deg); }
+  /* In the section, not on its page: the parent keeps ink and a signal icon, without the fill. */
+  .ax-nav__sec[data-section="true"] > .ax-nav__row > .am-nav__item { color: var(--ink); }
+  .ax-nav__sec[data-section="true"] .am-nav__item .am-nav__icon { color: var(--signal); }
+  .ax-nav__sub { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 160ms ease, visibility 0s linear 160ms; }
+  .ax-nav__sec[data-open="true"] > .ax-nav__sub { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 160ms ease, visibility 0s; }
+  .ax-nav__subs {
+    min-height: 0; overflow: hidden; list-style: none;
+    margin: 0 0 0 21px; padding: 2px 0;
+    display: flex; flex-direction: column; gap: 2px;
+    box-shadow: inset 1px 0 var(--border-subtle);
+  }
+  .ax-nav__child {
+    position: relative; display: flex; align-items: center; width: 100%; height: var(--control-sm);
+    padding: 0 var(--space-3) 0 15px; border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--ink-muted); cursor: pointer; text-align: left; white-space: nowrap;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  .ax-nav__subs .ax-nav__child { width: calc(100% - var(--space-2)); margin-left: var(--space-2); }
+  .ax-nav__child:hover { background: var(--layer-2); color: var(--ink); }
+  .ax-nav__child:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .ax-nav__child[aria-current="page"],
+  .ax-nav__child[aria-current="page"]:hover { background: var(--layer-3); color: var(--ink); font-weight: 600; }
+  .ax-nav__subs .ax-nav__child[aria-current="page"]::before {
+    content: ""; position: absolute; left: calc(-1 * var(--space-2)); top: 6px; bottom: 6px; width: 2px;
+    border-radius: 1px; background: var(--signal);
+  }
+  .ax-nav__rule { height: 1px; margin: 0 var(--space-3) var(--space-3); padding: 0; background: var(--border-subtle); }
+  /* The rail: icons only; the section you are in is filled; hovering or focusing an item opens its menu. */
+  .ax-nav__fly { display: none; }
+  .am-nav--collapsed .am-nav__groups { overflow: visible; }
+  .am-nav--collapsed .ax-nav__sub,
+  .am-nav--collapsed .ax-nav__chev { display: none; }
+  .am-nav--collapsed .ax-nav__row > .am-nav__item { padding: 0; }
+  .am-nav--collapsed .ax-nav__rule { margin: 0 var(--space-2) var(--space-2); }
+  .am-nav--collapsed .ax-nav__sec[data-section="true"] .am-nav__item { background: var(--layer-3); color: var(--ink); }
+  .am-nav--collapsed .ax-nav__sec:hover > .ax-nav__fly,
+  .am-nav--collapsed .ax-nav__sec:focus-within > .ax-nav__fly {
+    display: flex; flex-direction: column; gap: 2px;
+    position: absolute; top: 0; left: calc(100% + var(--space-3)); z-index: 1; min-width: 200px;
+    padding: var(--space-2); background: var(--layer-1);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-md); box-shadow: var(--shadow-overlay);
+  }
+  /* A bridge over the gap, so moving the pointer to the menu does not close it. */
+  .ax-nav__fly::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: calc(var(--space-3) + 1px); }
+  .ax-nav__fly .ax-nav__child { padding: 0 var(--space-3); }
+  /* The menu's first line names the section, in ink with a hairline under it; its pages follow, muted. */
+  .ax-nav__fly .ax-nav__flyhead { color: var(--ink); font-weight: 600; margin-bottom: var(--space-1); }
+  .ax-nav__fly .ax-nav__flyhead::after {
+    content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: calc(-1 * var(--space-1));
+    height: 1px; background: var(--border-subtle);
+  }
+  .ax-nav__fly .ax-nav__flyhead:only-child { margin-bottom: 0; }
+  .ax-nav__fly .ax-nav__flyhead:only-child::after { display: none; }
+  /* While the menu is open, its rail icon keeps the hover fill so the two read as one. */
+  .am-nav--collapsed .ax-nav__sec:not([data-section="true"]):hover > .ax-nav__row > .am-nav__item,
+  .am-nav--collapsed .ax-nav__sec:not([data-section="true"]):hover > .am-nav__item,
+  .am-nav--collapsed .ax-nav__sec:not([data-section="true"]):focus-within > .ax-nav__row > .am-nav__item,
+  .am-nav--collapsed .ax-nav__sec:not([data-section="true"]):focus-within > .am-nav__item { background: var(--layer-2); color: var(--ink); }
+
+  /* Full-height pages (dashboard, logs, logbook, timeline) fill the window instead of growing past it. */
+  .ax-fill .am-shell__main { display: flex; flex-direction: column; min-height: 0; padding-bottom: var(--space-6); }
+  .ax-fill .am-pagehead { flex: none; }
+  .ax-grow { position: relative; flex: 1 1 auto; min-height: 0; }
+  .ax-fill .am-shell__main > .ax-grow { min-height: 360px; }
+  .ax-grow > .am-panel, .ax-grow > * > .am-panel { position: absolute; inset: 0; }
+  .ax-grow .am-panel__body { position: relative; overflow: hidden; border-radius: 0 0 var(--radius-md) var(--radius-md); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ax-theme__track, .ax-theme__ghost, .ax-theme__thumb, .ax-theme__icon,
+  .ax-nav__sub, .ax-nav__chev svg { transition: none; }
+}

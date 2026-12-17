@@ -1,0 +1,43 @@
+/* Live Logs, and the search toolbar it shares with the Logbook. */
+
+@layer components {
+  .ax-logbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ax-search { position: relative; flex: 1 1 240px; min-width: 200px; }
+  .ax-search__icon { position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%); z-index: 1; color: var(--ink-muted); pointer-events: none; }
+  .ax-search .am-field__control { height: var(--control-sm); }
+  .ax-search .am-field__input { padding-left: 34px; }
+  .ax-logcols {
+    display: grid; grid-template-columns: 72px 64px minmax(80px, 128px) 1fr;
+    align-items: center; gap: var(--space-3);
+    padding: var(--space-2) calc(var(--space-2) + var(--space-3));
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--ink-muted);
+  }
+  .ax-sort {
+    display: inline-flex; align-items: center; gap: 2px;
+    height: 24px; margin: 0 -4px; padding: 0 4px;
+    border: 0; border-radius: var(--radius-sm); background: transparent;
+    color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+  }
+  .ax-sort:hover { background: var(--layer-2); color: var(--ink); }
+  .ax-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ax-sort[aria-pressed="true"] { color: var(--ink); }
+  .ax-sort svg { transition: transform 110ms ease; }
+  .ax-sort[data-dir="asc"] svg { transform: rotate(180deg); }
+  .ax-logfoot {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+    min-height: 48px; padding: var(--space-2) var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+    color: var(--ink-muted);
+  }
+  /* The log fills the page: toolbar, column heads and footer stay put, the lines scroll between them. */
+  .ax-logpane { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .ax-logpane > .ax-logbar, .ax-logpane > .ax-logcols, .ax-logpane > .ax-logfoot { flex: none; }
+  .ax-loglines { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-2); display: flex; flex-direction: column; gap: 2px; }
+  .ax-lognote { flex: none; margin-top: var(--space-4); }
+  .ax-lognote a { color: var(--info); }
+}

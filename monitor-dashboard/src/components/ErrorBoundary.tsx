@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { OctagonAlert, RefreshCw } from 'lucide-react';
+import { Button, Icon } from './ui';
 
 interface ErrorBoundaryProps {
     children: ReactNode;
@@ -35,28 +36,27 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
         if (!error) return this.props.children;
 
         return (
-            <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center p-8">
-                <div className="max-w-lg w-full bg-slate-900/40 border border-slate-800/60 rounded-2xl p-8 shadow-2xl backdrop-blur-sm">
-                    <div className="flex items-center space-x-3 mb-4">
-                        <div className="p-2 bg-rose-500/10 rounded-xl border border-rose-500/30">
-                            <AlertTriangle className="w-6 h-6 text-rose-400" />
-                        </div>
-                        <h1 className="text-xl font-bold text-white">The dashboard stopped responding</h1>
+            <div className="flex min-h-screen items-center justify-center p-8">
+                <div className="am-dialog max-w-[520px]" role="alert">
+                    <div className="am-dialog__head">
+                        <span className="am-tone-fault">
+                            <Icon icon={OctagonAlert} size={20} />
+                        </span>
+                        <h1 className="am-dialog__title heading-3">The dashboard stopped responding</h1>
                     </div>
-                    <p className="text-sm text-slate-400 mb-4">
-                        An unexpected error interrupted the interface. The monitor service keeps running
-                        independently — reloading the page restores the dashboard.
-                    </p>
-                    <pre className="text-xs font-mono text-rose-300/80 bg-slate-950 border border-slate-800 rounded-lg p-3 mb-6 overflow-x-auto whitespace-pre-wrap break-words">
-                        {error.message || String(error)}
-                    </pre>
-                    <button
-                        onClick={this.handleReload}
-                        className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg transition-colors shadow-lg shadow-emerald-500/20 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
-                    >
-                        <RefreshCw className="w-4 h-4" />
-                        <span>Reload dashboard</span>
-                    </button>
+                    <div className="am-dialog__body body">
+                        <p className="am-dialog__msg">
+                            An unexpected error interrupted the interface. The monitor service keeps running on its
+                            own — reloading the page brings the dashboard back.
+                        </p>
+                        <pre className="am-dialog__detail code">{error.stack ?? error.message ?? String(error)}</pre>
+                    </div>
+                    <div className="am-dialog__foot">
+                        <span className="am-dialog__count helper">Nothing was lost: tracking and history carry on.</span>
+                        <Button variant="primary" icon={RefreshCw} onClick={this.handleReload}>
+                            Reload Dashboard
+                        </Button>
+                    </div>
                 </div>
             </div>
         );

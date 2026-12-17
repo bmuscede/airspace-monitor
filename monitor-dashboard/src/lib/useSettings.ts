@@ -194,7 +194,7 @@ export function useSettings(): SettingsController {
 
         if (ok) {
             setSavedSplitFlap(splitFlap);
-            showToast('Display settings saved');
+            showToast('Changes saved');
         }
     }, [splitFlap, savedSplitFlap, post, showToast]);
 

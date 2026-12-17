@@ -1,0 +1,66 @@
+/* The Settings overview, and the pieces the four settings pages share. */
+
+@layer components {
+  /* Overview: what needs a look first, then one card per area with its main values and a way in. */
+  .ax-set-attn { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-4); }
+  .ax-set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: stretch; }
+  @media (max-width: 900px) { .ax-set-grid { grid-template-columns: minmax(0, 1fr); } }
+  .ax-set-card { display: flex; flex-direction: column; height: 100%; }
+  .ax-set-card > .am-panel__body { flex: 1 1 auto; display: flex; flex-direction: column; }
+  .ax-set-card .am-rog { margin-bottom: var(--space-4); }
+  .ax-set-card__foot {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+    margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--border-subtle);
+  }
+  .ax-set-card__foot .helper { color: var(--ink-muted); min-width: 0; }
+
+  /* An action row: a status word, then the button, pushed to the right. */
+  .ax-set-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-4); }
+
+  /* Split-Flap: the configured shape of the flaps, row by row. */
+  .ax-flaps { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); }
+  .ax-flaps__row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ax-flaps__tile {
+    display: flex; align-items: center; justify-content: center;
+    width: 44px; height: 56px;
+    background: var(--scope-face); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    color: var(--ink);
+  }
+  .ax-flaps__tile--empty { color: var(--ink-disabled); }
+  .ax-flaprow { padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  .ax-flaprow__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+  .ax-flaprow__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--space-2); }
+  .ax-flaprow__flap { display: flex; flex-direction: column; gap: var(--space-1); }
+  .ax-flaprow__flap .am-field__input { text-align: center; }
+  .ax-flaprow__legend { margin-top: var(--space-2); text-align: right; color: var(--ink-muted); }
+  .ax-charset {
+    display: flex; align-items: center; gap: var(--space-4);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+  }
+  .ax-charset[data-editing="true"] { border-color: var(--signal); background: var(--signal-tint); }
+  .ax-charset__name { flex: 1; min-width: 0; color: var(--ink); }
+  .ax-charset__meta { color: var(--ink-muted); white-space: nowrap; }
+  .ax-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: var(--space-3); background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  .ax-chip {
+    display: inline-flex; align-items: center; gap: 2px;
+    height: 32px; padding: 0 var(--space-1) 0 var(--space-2);
+    background: var(--layer-2); color: var(--ink);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  }
+  .ax-chip--home { padding-right: var(--space-2); background: var(--layer-3); border-color: var(--border-subtle); }
+  .ax-chip--more { padding: 0 var(--space-2); border-style: dashed; background: transparent; color: var(--ink-muted); }
+  .ax-chip__home { padding: 0 var(--space-1); color: var(--ink-muted); }
+  .ax-chip__remove {
+    display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+    border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); cursor: pointer;
+  }
+  .ax-chip__remove:hover { background: var(--fault-tint); color: var(--fault); }
+  .ax-chip__remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+  /* Network: the saved networks as one bordered list. */
+  .ax-netlist { display: flex; flex-direction: column; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  .ax-netlist__row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); }
+  .ax-netlist__row + .ax-netlist__row { border-top: 1px solid var(--border-subtle); }
+  .ax-netlist__icon { display: flex; color: var(--ink-muted); }
+}

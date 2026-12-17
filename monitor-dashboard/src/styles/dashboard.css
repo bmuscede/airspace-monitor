@@ -1,0 +1,227 @@
+/*
+ * The live dashboard: the map is the page, with the radar over it and the
+ * title, Map and Display settings, target list and flight card floating on top.
+ * Also the flight card ("ticket") shared with the History pages.
+ */
+
+@layer components {
+  /* -------------------------------------------------------------- Field */
+  /* The stage is the box the scope is centred in; the scope is its shorter side,
+     and the ring sits 12 of 224 viewBox units in from the scope's edge. */
+  .ax-field__stage { position: absolute; inset: 0; container-type: size; }
+  .ax-field__map {
+    position: absolute; inset: 0; overflow: hidden;
+    pointer-events: none; user-select: none;
+  }
+  .ax-field__tile { position: absolute; display: block; max-width: none; }
+  /* Beyond the range ring the map dims: the receiver's reach ends there. */
+  .ax-field__map::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 50%, transparent calc(100cqmin * 100 / 224), color-mix(in srgb, var(--scope-face) 45%, transparent) calc(100cqmin * 100 / 224 + 1px));
+  }
+  [data-theme="dark"] .ax-field__tile { filter: grayscale(1) invert(1) brightness(0.9) contrast(1.25); }
+  [data-theme="light"] .ax-field__tile { filter: grayscale(1) contrast(1.1); mix-blend-mode: multiply; }
+  .ax-field__scope {
+    position: absolute; left: 50%; top: 50%; width: 100cqmin; height: 100cqmin;
+    transform: translate(-50%, -50%);
+  }
+  .ax-field__scope .am-radar { max-width: none; width: 100%; height: 100%; }
+  .ax-field__stage .am-radar__face { fill: transparent; }
+  .ax-field__credit {
+    position: absolute; left: 0; bottom: 0; z-index: 1; margin: 0;
+    padding: 2px var(--space-1); border-radius: 2px;
+    background: color-mix(in srgb, var(--scope-face) 80%, transparent); color: var(--ink-muted);
+  }
+  .ax-field__credit a { color: inherit; }
+
+  /* Radar overlay off: the scope's rings, ticks, labels and sweep fade; aircraft and the receiver stay. */
+  .ax-field__stage .am-radar__face, .ax-field__stage .am-radar__ring, .ax-field__stage .am-radar__tick,
+  .ax-field__stage .am-radar__ringlabel, .ax-field__stage .am-radar__cardinal, .ax-field__stage .am-radar__sweep,
+  .ax-field__map, .ax-field__map::after, .ax-field__credit { transition: opacity 240ms ease; }
+  .ax-field__tile { transition: filter 240ms ease; }
+  [data-overlay="off"] .am-radar__face, [data-overlay="off"] .am-radar__ring, [data-overlay="off"] .am-radar__tick,
+  [data-overlay="off"] .am-radar__ringlabel, [data-overlay="off"] .am-radar__cardinal, [data-overlay="off"] .am-radar__sweep,
+  [data-overlay="off"] .ax-field__map::after { opacity: 0; }
+  /* Map style: Muted is the default grey; Colour keeps the map's own colours, darkened for the dark theme; Off hides it. */
+  [data-theme="dark"] [data-map="colour"] .ax-field__tile { filter: invert(1) hue-rotate(180deg) saturate(0.6) brightness(0.85) contrast(1.05); }
+  [data-theme="light"] [data-map="colour"] .ax-field__tile { filter: saturate(0.8); mix-blend-mode: normal; }
+  [data-map="off"] .ax-field__map, [data-map="off"] .ax-field__credit { opacity: 0; visibility: hidden; }
+
+  /* ------------------------------------------------------- Full bleed */
+  /* The targets column narrows to a round button when the list is minimized,
+     and the scope re-centres as it goes. */
+  .ax-fill .am-shell__main.ax-bleedmain { padding: 0; }
+  .ax-bleed {
+    --ax-dock-w: 380px;
+    position: relative; flex: 1 1 auto; overflow: hidden;
+    display: grid; grid-template-columns: minmax(0, 1fr) var(--ax-dock-w); grid-template-rows: minmax(360px, 1fr) auto;
+    gap: var(--space-4); padding: var(--space-4);
+    background: var(--scope-face);
+    transition: grid-template-columns 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ax-bleed[data-tracks="closed"] { --ax-dock-w: var(--control-md); }
+  .ax-bleed > .ax-field__stage { position: relative; inset: auto; grid-area: 1 / 1 / 2 / 2; }
+  .ax-bleed__title { grid-area: 1 / 1 / 2 / 2; align-self: start; justify-self: start; z-index: 2; }
+  .ax-bleed__settings { grid-area: 1 / 1 / 2 / 2; align-self: start; justify-self: end; z-index: 3; }
+  .ax-bleed__targets { grid-area: 1 / 2 / 3 / 3; z-index: 2; }
+  .ax-bleed[data-open="true"] .ax-bleed__targets { grid-row: 1 / 2; }
+  .ax-bleed__card { grid-area: 2 / 1 / 3 / 3; z-index: 1; }
+
+  /* Dock: a panel that folds into a round button at its top-right corner, and opens back out of it. */
+  .ax-dock { position: relative; min-width: var(--control-md); min-height: var(--control-md); }
+  .ax-dock--settings { width: var(--control-md); height: var(--control-md); }
+  .ax-dock__card {
+    position: absolute; top: 0; right: 0; width: 380px; max-height: 100%;
+    display: flex; flex-direction: column; min-height: 0;
+    transform-origin: calc(100% - 20px) 20px;
+    transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s;
+  }
+  .ax-dock--settings .ax-dock__card { width: 340px; max-height: none; }
+  /* The list is as tall as its flights, up to the space it has; then it scrolls. */
+  .ax-dock__card > .am-panel { flex: 0 1 auto; min-height: 0; }
+  .ax-dock .am-panel__body { flex: 1 1 auto; min-height: 0; }
+  .ax-dock--targets .am-panel__body { overflow-y: auto; }
+  .ax-dock .am-panel__head { padding-right: calc(var(--space-3) + var(--control-sm) + var(--space-2)); }
+  .ax-dock .am-strip--head { position: sticky; top: 0; z-index: 1; background: var(--layer-1); }
+  .ax-dock__close { position: absolute; top: var(--space-3); right: var(--space-3); z-index: 2; }
+  .ax-dock[data-state="closed"] .ax-dock__card {
+    transform: scale(0.06); opacity: 0; visibility: hidden; pointer-events: none;
+    transition: transform 320ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms ease 80ms, visibility 0s linear 320ms;
+  }
+  .ax-dot {
+    position: absolute; top: 0; right: 0; z-index: 1;
+    width: var(--control-md); height: var(--control-md); padding: 0;
+    display: grid; place-items: center;
+    border-radius: var(--radius-full); border: 1px solid var(--border-strong);
+    background: var(--layer-1); color: var(--ink);
+    cursor: pointer;
+    transition: transform 260ms cubic-bezier(0.3, 1.4, 0.5, 1) 160ms, opacity 160ms ease 160ms, background-color 110ms ease;
+  }
+  .ax-dot:hover { background: var(--layer-3); }
+  .ax-dot:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ax-dock[data-state="open"] .ax-dot { transform: scale(0.3); opacity: 0; pointer-events: none; transition: transform 160ms ease, opacity 120ms ease; }
+
+  /* Map and Display settings */
+  .ax-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) 0; }
+  .ax-setting:first-child { padding-top: 0; }
+  .ax-setting:last-child { padding-bottom: 0; }
+  .ax-setting + .ax-setting { border-top: 1px solid var(--border-subtle); }
+  .ax-setting__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ax-setting__text .helper { color: var(--ink-muted); }
+  .ax-setting--stack { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+
+  /* The floating page title on the map. */
+  .ax-float {
+    display: flex; align-items: center; gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    background: var(--layer-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+  }
+  .ax-float__text { display: flex; flex-direction: column; gap: 2px; }
+  .ax-float__crumb { color: var(--ink-muted); }
+  .ax-float__meta { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); padding-left: var(--space-3); border-left: 1px solid var(--border-subtle); }
+
+  /* --------------------------------------------------------- Flight card */
+  /* After the e-ink boarding pass: who, where from and to, how it is flying, and
+     a torn-off stub for the airframe. Two shapes: wide (a strip under the radar)
+     and tall (a column). */
+  .ax-ticket {
+    --ax-stub: 248px; --ax-notch: 8px;
+    position: relative; display: grid; min-width: 0;
+    background: var(--layer-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+    animation: ax-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ax-ticket__main { display: grid; min-width: 0; }
+  .ax-ticket__id { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+  /* Airline marks are drawn for paper, so they sit on a white tile in either theme, as on the e-ink pass. */
+  .ax-ticket__logo {
+    flex: none; width: 64px; height: 64px; box-sizing: border-box; padding: 6px;
+    display: grid; place-items: center;
+    background-color: #ffffff; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);
+  }
+  .ax-ticket__logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .ax-ticket__logo--none { background-color: var(--layer-2); color: var(--ink-muted); }
+  .ax-ticket__who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ax-ticket__kicker, .ax-ticket__muted, .ax-ticket__port .helper { color: var(--ink-muted); }
+  .ax-ticket__callsign { color: var(--ink); white-space: nowrap; }
+  .ax-ticket__airline { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ax-ticket__airline--none { color: var(--ink-muted); }
+  .ax-ticket__route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(64px, 1.2fr) minmax(0, 1fr); align-items: start; gap: var(--space-3); min-width: 0; }
+  .ax-ticket__port { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ax-ticket__port > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ax-ticket__port--to { text-align: right; }
+  .ax-ticket__path { display: flex; align-items: center; gap: var(--space-2); height: 32px; color: var(--signal); }
+  .ax-ticket__line { flex: 1; height: 0; border-top: 1px dashed var(--border-strong); }
+  .ax-ticket__line--done { border-top: 1px solid var(--signal); }
+  .ax-ticket__path svg { transform: rotate(45deg); flex: none; }
+  .ax-ticket__noroute { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 72px; }
+  .ax-ticket__noroute .helper { color: var(--ink-muted); }
+  .ax-ticket__telemetry { display: grid; gap: var(--space-3) var(--space-4); margin: 0; }
+  .ax-ticket__readout { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ax-ticket__readout dt { color: var(--ink-muted); }
+  .ax-ticket__readout dd { margin: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ax-ticket__readout dd.ax-ticket__wrap { white-space: normal; }
+  .ax-ticket__ll { display: inline; white-space: nowrap; }
+  .ax-ticket__unit { margin-left: 3px; color: var(--ink-muted); }
+  .ax-ticket__stub { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ax-ticket__stub > p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ax-ticket__barcode { display: flex; align-items: stretch; height: 32px; margin: var(--space-2) 0 var(--space-1); color: var(--ink); }
+  .ax-ticket__barcode span { flex: none; background: currentColor; }
+  .ax-ticket__close { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 1; }
+
+  /* Wide: who and route on top, telemetry in one row under a rule, stub on the right behind a perforation. */
+  .ax-ticket--wide { grid-template-columns: minmax(0, 1fr) var(--ax-stub); container-type: inline-size; }
+  .ax-ticket--wide .ax-ticket__main {
+    grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.6fr);
+    grid-template-rows: auto auto; gap: var(--space-4) var(--space-6);
+    padding: var(--space-4) var(--space-5);
+  }
+  .ax-ticket--wide .ax-ticket__telemetry {
+    grid-column: 1 / 3; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.4fr);
+    padding-top: var(--space-4); border-top: 1px solid var(--border-subtle);
+  }
+  .ax-ticket--wide .ax-ticket__stub {
+    padding: var(--space-4) var(--space-5); padding-right: calc(var(--space-2) + var(--control-sm) + var(--space-2));
+    border-left: 1px dashed var(--border-strong);
+    justify-content: center;
+  }
+  .ax-ticket--wide {
+    -webkit-mask: radial-gradient(circle var(--ax-notch) at calc(100% - var(--ax-stub)) 0, transparent 98%, #000 100%) top / 100% 51% no-repeat,
+                  radial-gradient(circle var(--ax-notch) at calc(100% - var(--ax-stub)) 100%, transparent 98%, #000 100%) bottom / 100% 51% no-repeat;
+    mask: radial-gradient(circle var(--ax-notch) at calc(100% - var(--ax-stub)) 0, transparent 98%, #000 100%) top / 100% 51% no-repeat,
+          radial-gradient(circle var(--ax-notch) at calc(100% - var(--ax-stub)) 100%, transparent 98%, #000 100%) bottom / 100% 51% no-repeat;
+  }
+
+  /* Tall: stacked sections, telemetry in a 3 x 2 grid, stub along the bottom. */
+  .ax-ticket--tall { --ax-stubh: 108px; grid-template-rows: minmax(0, 1fr) var(--ax-stubh); }
+  .ax-ticket--tall .ax-ticket__main { grid-template-columns: minmax(0, 1fr); }
+  .ax-ticket--tall .ax-ticket__main > * { padding: var(--space-4); }
+  .ax-ticket--tall .ax-ticket__main > * + * { border-top: 1px solid var(--border-subtle); }
+  .ax-ticket--tall .ax-ticket__id { padding-right: calc(var(--control-sm) + var(--space-4)); }
+  .ax-ticket--tall .ax-ticket__telemetry { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ax-ticket--tall .ax-ticket__stub {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto 1fr; column-gap: var(--space-4);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px dashed var(--border-strong);
+  }
+  .ax-ticket--tall .ax-ticket__stub > p { grid-column: 1; }
+  .ax-ticket--tall .ax-ticket__barcode { grid-column: 2; grid-row: 1 / 5; align-self: center; margin: 0; height: 40px; }
+  .ax-ticket--tall .ax-ticket__ll { display: block; }
+  .ax-ticket--tall {
+    -webkit-mask: radial-gradient(circle var(--ax-notch) at 0 calc(100% - var(--ax-stubh)), transparent 98%, #000 100%) left / 51% 100% no-repeat,
+                  radial-gradient(circle var(--ax-notch) at 100% calc(100% - var(--ax-stubh)), transparent 98%, #000 100%) right / 51% 100% no-repeat;
+    mask: radial-gradient(circle var(--ax-notch) at 0 calc(100% - var(--ax-stubh)), transparent 98%, #000 100%) left / 51% 100% no-repeat,
+          radial-gradient(circle var(--ax-notch) at 100% calc(100% - var(--ax-stubh)), transparent 98%, #000 100%) right / 51% 100% no-repeat;
+  }
+  /* A narrow window folds the wide card's telemetry into two rows of three. */
+  @container (max-width: 1000px) {
+    .ax-ticket--wide .ax-ticket__telemetry { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .ax-ticket--wide .ax-ticket__main { grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.6fr); }
+  }
+}
+
+@keyframes ax-rise { from { opacity: 0; transform: translateY(12px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ax-bleed, .ax-dock__card, .ax-dot, .ax-field__tile { transition: none; }
+  .ax-ticket { animation: none; }
+}

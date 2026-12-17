@@ -1,0 +1,161 @@
+/*
+ * Airspace Monitor design tokens.
+ *
+ * Written from the design system's tokens.json. Components are written
+ * against these names only, so the two themes can swap underneath them:
+ * `data-theme="dark"` (the default) or `"light"` on <html>.
+ *
+ * These live outside any cascade layer on purpose. Tailwind declares its own
+ * `--font-sans`, `--font-mono` and `--radius-*` in its theme layer; unlayered
+ * declarations win, so the utilities (`font-mono`, `rounded-sm`) resolve to
+ * the system's values without a second set of names.
+ */
+
+:root {
+  --font-sans: Barlow, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  --radius-none: 0px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-full: 999px;
+
+  --control-sm: 32px;
+  --control-md: 40px;
+  --control-lg: 48px;
+
+  --nav-width: 240px;
+  --rail-width: 56px;
+  --field-width-sm: 128px;
+  --field-width-md: 280px;
+  --content-max: 1040px;
+
+  --z-shell: 20;
+  --z-overlay: 50;
+  --z-alert: 60;
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1110;
+  --layer-1: #161a19;
+  --layer-2: #1e2321;
+  --layer-3: #282e2c;
+  --border-subtle: #2c3331;
+  --border-strong: #6c7673;
+  --ink: #e9eeec;
+  --ink-muted: #a3adaa;
+  --ink-disabled: #646d6a;
+  --signal: #34d399;
+  --signal-hover: #5ee3b0;
+  --signal-tint: #173a2e;
+  --on-signal: #04120c;
+  --caution: #f0b43c;
+  --caution-tint: #3a2f17;
+  --fault: #ff7a66;
+  --fault-fill: #c93a26;
+  --fault-fill-hover: #b33220;
+  --fault-tint: #3d1f1a;
+  --on-fault: #ffffff;
+  --info: #6ab4ff;
+  --info-tint: #172a3d;
+  --focus: #ffffff;
+  --scrim: rgba(5, 7, 6, 0.72);
+  --scope-face: #0a0d0c;
+  --scope-grid: rgba(52, 211, 153, 0.22);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef1f0;
+  --layer-1: #ffffff;
+  --layer-2: #f4f6f5;
+  --layer-3: #e4e9e7;
+  --border-subtle: #dce2e0;
+  --border-strong: #7a8481;
+  --ink: #121615;
+  --ink-muted: #4d5754;
+  --ink-disabled: #9ca5a2;
+  --signal: #06704c;
+  --signal-hover: #055c3f;
+  --signal-tint: #dcf3e9;
+  --on-signal: #ffffff;
+  --caution: #8a5800;
+  --caution-tint: #fbefd5;
+  --fault: #b8321e;
+  --fault-fill: #c0341f;
+  --fault-fill-hover: #a52c1a;
+  --fault-tint: #fbe5e1;
+  --on-fault: #ffffff;
+  --info: #0b5cad;
+  --info-tint: #e1edfa;
+  --focus: #121615;
+  --scrim: rgba(18, 22, 21, 0.45);
+  --scope-face: #f8faf9;
+  --scope-grid: rgba(6, 112, 76, 0.24);
+  --shadow-overlay: 0 12px 32px rgba(18, 22, 21, 0.16);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    margin: 0;
+    height: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  p,
+  h1,
+  h2,
+  h3,
+  dl,
+  dd {
+    margin: 0;
+  }
+
+  ::selection {
+    background: var(--signal-tint);
+    color: var(--ink);
+  }
+}
+
+/* Type styles. Words are Barlow; anything a person reads as data is Plex Mono. */
+@layer components {
+  .heading-1 { font-family: var(--font-sans); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; }
+  .heading-2 { font-family: var(--font-sans); font-size: 20px; line-height: 28px; font-weight: 600; }
+  .heading-3 { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 600; }
+  .body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; font-weight: 400; }
+  .body-compact { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+  .label { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .helper { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+  .eyebrow { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .readout-lg { font-family: var(--font-mono); font-size: 28px; line-height: 32px; font-weight: 500; }
+  .readout { font-family: var(--font-mono); font-size: 15px; line-height: 20px; font-weight: 500; }
+  .code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; font-weight: 400; }
+  .micro { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.02em; }
+}

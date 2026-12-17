@@ -1,22 +1,21 @@
 import { useState } from 'react';
-import { Download, GitPullRequest, Power, RefreshCw } from 'lucide-react';
-import ConfirmDialog from '../../components/ConfirmDialog';
+import { Cpu, Download, GitPullRequest, Power, RefreshCw } from 'lucide-react';
 import {
-    FieldHelp,
+    Button,
+    ConfirmDialog,
     FieldRow,
+    Hint,
+    Notice,
+    PageHeader,
     Panel,
-    PageFootnote,
     ReadOnlyGrid,
     SegmentedControl,
-    SettingsHeader,
-    StubNotice,
-} from '../../components/settings/SettingsPrimitives';
-import {
-    buttonDanger,
-    buttonGhostDanger,
-    buttonSecondary,
-} from '../../components/settings/settingsStyles';
+    StatusIndicator,
+} from '../../components/ui';
+import { formatNumber } from '../../lib/format';
+import { AIRCRAFT_DB_STATUS, GIT_STATUS, RECEIVER_STATUS } from '../../lib/status';
 import type { SystemStatus } from '../../types';
+import { SETTINGS_PAGES } from './pages';
 
 const DISPLAY_MODES = ['E-Ink', 'Split-Flap'] as const;
 type DisplayMode = (typeof DISPLAY_MODES)[number];
@@ -48,228 +47,140 @@ export default function SystemSettings({
     const [confirmRestart, setConfirmRestart] = useState(false);
     const [confirmShutdown, setConfirmShutdown] = useState(false);
 
-    const online = systemStatus.service === 'Online';
-    const restarting = systemStatus.service === 'Restarting...';
+    const restarting = systemStatus.service === 'restarting';
     const mode: DisplayMode = displayMode === 'Split-Flap' ? 'Split-Flap' : 'E-Ink';
+    const git = GIT_STATUS[systemStatus.git];
+    const aircraftDb = AIRCRAFT_DB_STATUS[systemStatus.aircraftDb];
+    const page = SETTINGS_PAGES.system;
 
     return (
-        <div className="space-y-4 pb-10 max-w-5xl">
-            <SettingsHeader
-                title="System"
-                description="Build, data files, and the actions that take the service away for a moment. Every action here runs immediately — nothing on this page is saved."
-            />
+        <div className="am-page">
+            <PageHeader breadcrumb={page.breadcrumb} title={page.title} description={page.description} />
 
-            <Panel
-                title="This appliance"
-                meta={
-                    <span className="flex items-center gap-2">
-                        <span
-                            className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : restarting ? 'bg-amber-400' : 'bg-rose-400'}`}
-                        />
-                        Service {systemStatus.service.toLowerCase()}
-                    </span>
-                }
-            >
-                {/* TODO: This is a stub comment. Commit and branch (git rev-parse), service
-                    uptime and start time, the aircraft CSV's row count and date, and the
-                    sizes of the log and history database are all new reads the service does
-                    not expose. */}
+            <Panel title="This Appliance" icon={Cpu} meta="/api/state">
+                {/* TODO: API call to fetch the appliance's build and uptime (commit and branch, service start time, aircraft CSV rows and date, log and history.db sizes) required. */}
                 <ReadOnlyGrid
                     items={[
-                        { label: 'Code version', value: null },
-                        { label: 'Service uptime', value: null },
+                        { label: 'Code Version', value: null },
+                        { label: 'Service Uptime', value: null },
                         { label: 'Started', value: null },
-                        { label: 'Receiver link', value: systemStatus.dump1090, mono: false },
-                        { label: 'Config file', value: 'monitor-service/config.json' },
+                        { label: 'Receiver Link', value: RECEIVER_STATUS[systemStatus.receiver].text, mono: false },
+                        { label: 'Config File', value: 'monitor-service/config.json' },
                         {
-                            label: 'History database',
-                            value:
-                                historyContactCount === null
-                                    ? null
-                                    : `${historyContactCount.toLocaleString()} contacts`,
+                            label: 'History Database',
+                            value: historyContactCount === null ? null : `${formatNumber(historyContactCount)} contacts`,
                         },
                     ]}
                 />
-
-                <div className="mt-4">
-                    <StubNotice>
-                        Code version, uptime, start time and file sizes are not reported by the service yet. The
-                        receiver link and service state come from <span className="font-mono">/api/state</span>, and
-                        the contact count from <span className="font-mono">/api/history/stats</span>.
-                    </StubNotice>
+                <div className="mt-4 mb-2">
+                    <Notice stub>
+                        Code version, uptime, start time and file sizes are not reported by the service yet. The receiver link and service
+                        state come from <span className="code">/api/state</span>, and the contact count from{' '}
+                        <span className="code">/api/history/stats</span>.
+                    </Notice>
                 </div>
-
-                <div className="mt-2">
-                    <FieldRow
-                        first
-                        align="center"
-                        label="Hardware output"
-                        help="Which display the service drives. Switches as soon as it is picked."
-                    >
-                        <div className="flex items-center gap-3 flex-wrap">
-                            <SegmentedControl<DisplayMode>
-                                label="Hardware output"
-                                options={DISPLAY_MODES}
-                                value={mode}
-                                disabled={switchingMode}
-                                onChange={next => onSetDisplayMode(next)}
-                                renderLabel={option => (option === 'E-Ink' ? 'Static E-Ink' : 'Split-Flap')}
-                            />
-                            {switchingMode && <span className="text-xs text-slate-400">Switching…</span>}
-                        </div>
-                        <FieldHelp>
-                            <span className="font-mono">POST /api/mode</span> toggles between the two rather than
-                            setting one, so the request says which mode was asked for and the reply is what the
-                            service actually switched to.
-                        </FieldHelp>
-                    </FieldRow>
-                </div>
+                <FieldRow first align="center" label="Hardware Output" help="Which display the service drives. Switches as soon as it is picked.">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <SegmentedControl<DisplayMode>
+                            label="Hardware output"
+                            options={DISPLAY_MODES}
+                            value={mode}
+                            disabled={switchingMode}
+                            onChange={next => onSetDisplayMode(next)}
+                        />
+                        {switchingMode && <span className="helper text-ink-muted">Switching…</span>}
+                    </div>
+                    <Hint>
+                        <span className="code">POST /api/mode</span> toggles between the two rather than setting one, so the request says
+                        which was asked for and the reply is what the service actually switched to.
+                    </Hint>
+                </FieldRow>
             </Panel>
 
-            <Panel title="Software and data">
+            <Panel title="Software and Data" icon={Download}>
                 <FieldRow
                     first
                     align="center"
-                    label="Update codebase"
+                    label="Update Codebase"
                     help={
                         <>
-                            Pulls <span className="font-mono">main</span> on the Pi. New code only runs after a
-                            restart, which this does not do for you.
+                            Pulls <span className="code">main</span> on the Pi. New code only runs after a restart, which this does not do
+                            for you.
                         </>
                     }
                 >
-                    <div className="flex items-center justify-end gap-4">
-                        <span className="text-xs font-mono text-slate-400 whitespace-nowrap">{systemStatus.git}</span>
-                        <button
-                            type="button"
-                            onClick={onGitPull}
-                            disabled={systemStatus.git === 'Pulling...'}
-                            className={buttonSecondary}
-                        >
-                            <GitPullRequest className="w-3.5 h-3.5" />
-                            Pull latest
-                        </button>
+                    <div className="ax-set-action">
+                        <StatusIndicator state={git.state}>{git.text}</StatusIndicator>
+                        <Button icon={GitPullRequest} busy={systemStatus.git === 'pulling'} disabled={systemStatus.git === 'pulling'} onClick={onGitPull}>
+                            Pull Latest
+                        </Button>
                     </div>
                 </FieldRow>
-
-                <FieldRow
-                    align="center"
-                    label="Aircraft database"
-                    help={'The registration and type CSV behind every "A21N · C-GJWO".'}
-                >
-                    <div className="flex items-center justify-end gap-4">
-                        <span
-                            className={`text-xs font-mono whitespace-nowrap ${systemStatus.csv === 'Updating...' ? 'text-amber-400' : 'text-slate-400'}`}
-                        >
-                            {systemStatus.csv}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={onCsvUpdate}
-                            disabled={systemStatus.csv === 'Updating...'}
-                            className={buttonSecondary}
-                        >
-                            <Download className="w-3.5 h-3.5" />
-                            Update now
-                        </button>
+                <FieldRow align="center" label="Aircraft Database" help="The registration and type CSV behind every “A21N · C-GJWO” on the displays.">
+                    <div className="ax-set-action">
+                        <StatusIndicator state={aircraftDb.state}>{aircraftDb.text}</StatusIndicator>
+                        <Button icon={Download} disabled={systemStatus.aircraftDb === 'updating'} onClick={onCsvUpdate}>
+                            Update Now
+                        </Button>
                     </div>
-                    {/* TODO: This is a stub comment. The service starts the download as a
-                        background task and never reports progress or completion, so the row
-                        says "started" and the status clears on a timer in App.tsx. */}
-                    <FieldHelp>
-                        The service answers as soon as the download starts and never reports progress, so this row
-                        can only say that it began. Row count and last-updated date need a new read.
-                    </FieldHelp>
+                    {/* TODO: API call to fetch aircraft database update progress and completion required; the service answers as soon as the download starts. */}
+                    <Hint className="text-right">
+                        The service answers as soon as the download starts and never reports progress, so this row can only say that it
+                        began.
+                    </Hint>
                 </FieldRow>
-
-                <FieldRow
-                    align="center"
-                    label="Live log"
-                    help="Kept in tmpfs so the SD card survives; cleared on every boot."
-                >
-                    {/* TODO: This is a stub comment. The log file is on disk but there is no
-                        endpoint that serves it, and /api/logs returns only the last 200
-                        parsed lines rather than the file. */}
-                    <div className="flex items-center justify-end gap-4">
-                        <span className="text-xs font-mono text-slate-500">no endpoint</span>
-                        <button
-                            type="button"
-                            disabled
-                            title="Downloading the log file needs an endpoint that serves it."
-                            className={buttonSecondary}
-                        >
-                            <Download className="w-3.5 h-3.5" />
+                <FieldRow align="center" label="Live Log" help="Kept in tmpfs so the SD card survives; cleared on every boot.">
+                    {/* TODO: API call to fetch the whole live log file required; /api/logs returns only the last 200 parsed lines. */}
+                    <div className="ax-set-action">
+                        <StatusIndicator state="unknown">No Endpoint</StatusIndicator>
+                        <Button icon={Download} disabled title="Downloading the log file needs an endpoint that serves it.">
                             Download
-                        </button>
+                        </Button>
                     </div>
-                    <FieldHelp>
-                        Disabled: <span className="font-mono">/api/logs</span> returns the last 200 parsed lines for
-                        the Live Logs view, not the file itself.
-                    </FieldHelp>
+                    <Hint className="text-right">
+                        Disabled: <span className="code">/api/logs</span> returns the last 200 parsed lines for Live Logs, not the file
+                        itself.
+                    </Hint>
                 </FieldRow>
             </Panel>
 
-            <Panel
-                title="Power"
-                tone="danger"
-                description="Both of these interrupt tracking and the hardware display. Both confirm first, naming what stops."
-                meta={<Power className="w-4 h-4 text-rose-400" aria-hidden="true" />}
-            >
+            <Panel title="Power" tone="danger" description="Both of these interrupt tracking and the hardware display. Both confirm first, naming what stops.">
                 <FieldRow
                     first
                     align="center"
-                    label="Restart services"
+                    label="Restart Services"
                     help="Stops and starts the monitor service. Out for a few seconds; tracking resumes on its own, and open contacts are flushed to history first."
                 >
-                    <div className="flex items-center justify-end gap-4">
-                        <span className="text-xs font-mono text-slate-400 whitespace-nowrap">
-                            {restarting ? 'Restarting…' : 'Ready'}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setConfirmRestart(true)}
-                            disabled={restarting}
-                            className={buttonDanger}
-                        >
-                            <RefreshCw className={`w-4 h-4 ${restarting ? 'animate-spin' : ''}`} />
+                    <div className="ax-set-action">
+                        <StatusIndicator state={restarting ? 'caution' : 'nominal'}>{restarting ? 'Restarting' : 'Ready'}</StatusIndicator>
+                        <Button variant="danger" icon={RefreshCw} busy={restarting} disabled={restarting} onClick={() => setConfirmRestart(true)}>
                             Restart
-                        </button>
+                        </Button>
                     </div>
                 </FieldRow>
-
                 <FieldRow
                     align="center"
-                    label="Shut down"
+                    label="Shut Down"
                     help="Closes the history database cleanly and stops. Nothing here can bring it back — someone has to power-cycle the Pi."
                 >
-                    <div className="flex items-center justify-end gap-4">
-                        <span className="text-xs font-mono text-slate-400">—</span>
-                        <button
-                            type="button"
-                            onClick={() => setConfirmShutdown(true)}
-                            className={buttonGhostDanger}
-                        >
-                            <Power className="w-4 h-4" />
-                            Shut down
-                        </button>
+                    <div className="ax-set-action">
+                        <Button variant="danger-ghost" icon={Power} onClick={() => setConfirmShutdown(true)}>
+                            Shut Down
+                        </Button>
                     </div>
                 </FieldRow>
             </Panel>
 
-            <PageFootnote>
-                Four of these are live endpoints: <span className="font-mono">POST /api/git-pull</span>,{' '}
-                <span className="font-mono">POST /api/update-db</span>,{' '}
-                <span className="font-mono">POST /api/restart-service</span> and{' '}
-                <span className="font-mono">POST /api/shutdown</span> — the last had never had a button, even
-                though it is the only clean way to stop. The status words beside each action are the service's own
-                strings. What is still missing: commit and branch, uptime, the CSV's row count and date, the log
-                and database sizes, and an endpoint that serves the log file.
-            </PageFootnote>
+            <p className="helper am-footnote">
+                Four of these are live endpoints: <span className="code">POST /api/git-pull</span>, <span className="code">/api/update-db</span>
+                , <span className="code">/api/restart-service</span> and <span className="code">/api/shutdown</span>. Still missing: commit and
+                branch, uptime, the CSV's row count and date, the log and database sizes, and an endpoint that serves the log file.
+            </p>
 
             <ConfirmDialog
                 open={confirmRestart}
                 destructive
-                title="Restart Services?"
+                title="Restart services?"
                 description="The monitor service and its hardware output stop for a few seconds while it restarts. Open contacts are flushed to history first, and aircraft tracking resumes automatically."
                 confirmLabel="Restart Services"
                 onConfirm={() => {
@@ -278,13 +189,12 @@ export default function SystemSettings({
                 }}
                 onCancel={() => setConfirmRestart(false)}
             />
-
             <ConfirmDialog
                 open={confirmShutdown}
                 destructive
                 title="Shut down the monitor service?"
                 description="Tracking, the hardware display and this dashboard all stop. The history database is closed cleanly first. Nothing in the browser can start it again — someone has to power-cycle the Pi."
-                confirmLabel="Shut down"
+                confirmLabel="Shut Down"
                 onConfirm={() => {
                     setConfirmShutdown(false);
                     onShutdown();

@@ -1,15 +1,18 @@
 import { createContext, useContext } from 'react';
+import type { ToastTone } from '../components/ui';
 
-export type ToastVariant = 'success' | 'error';
-
-export interface Toast {
+export interface ToastItem {
     id: number;
     message: string;
-    variant: ToastVariant;
+    tone: ToastTone;
 }
 
 export interface ToastContextValue {
-    showToast: (message: string, variant?: ToastVariant) => void;
+    /**
+     * Past tense, no full stop: "Changes saved". `info` is for a request that
+     * changed nothing because it was already under way. Failures never toast.
+     */
+    showToast: (message: string, tone?: ToastTone) => void;
 }
 
 export const ToastContext = createContext<ToastContextValue | null>(null);

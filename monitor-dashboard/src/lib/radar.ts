@@ -9,8 +9,8 @@
 /** Radius of the outer range ring, in viewBox units. */
 export const SCOPE_RADIUS = 100;
 
-/** Half-width of the scope's viewBox — the outer ring plus label margin. */
-export const SCOPE_EXTENT = 110;
+/** Half-width of the scope's viewBox — the outer ring plus room for the cardinals. */
+export const SCOPE_EXTENT = 112;
 
 /** Used whenever the configured radar range is missing or nonsensical. */
 export const DEFAULT_MAX_RANGE_NM = 50;
@@ -54,4 +54,16 @@ export function leaderLength(speedKts: number, maxRangeNm: number): number {
 /** Formats a range ring value, keeping halves (12.5 NM) but not ".0". */
 export function formatRange(nm: number): string {
     return Number.isInteger(nm) ? String(nm) : nm.toFixed(1);
+}
+
+/** The callsign if one was broadcast, otherwise the ICAO hex in capitals. */
+export function callsignOf(flight: { flight?: string | null; hex: string }): string {
+    const callsign = flight.flight?.trim();
+    return callsign && callsign !== '???' ? callsign : flight.hex.toUpperCase();
+}
+
+/** Whether the aircraft broadcast a callsign at all. */
+export function hasCallsign(flight: { flight?: string | null }): boolean {
+    const callsign = flight.flight?.trim();
+    return !!callsign && callsign !== '???';
 }

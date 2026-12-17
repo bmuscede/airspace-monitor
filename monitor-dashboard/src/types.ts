@@ -1,3 +1,7 @@
+/**
+ * One aircraft from GET /api/flights (the service's `Aircraft` model).
+ * Unknown identity fields arrive as the literal "???".
+ */
 export interface Flight {
   hex: string;
   flight: string;
@@ -12,37 +16,21 @@ export interface Flight {
   destination: string;
   type: string;
   reg: string;
+  /** City and airport name for the route, from the same FlightAware lookup as the codes. */
+  origin_city?: string;
+  origin_name?: string;
+  destination_city?: string;
+  destination_name?: string;
 }
 
-/**
- * Every destination in the drawer. `currentView` is still React state rather
- * than a route, so these strings are the whole navigation model: the settings
- * sections are spelled out here so the drawer can keep its sub-nav open and
- * the shell can tell a settings page from a top-level one.
- */
-export type View =
-  | 'dashboard'
-  | 'history'
-  | 'logs'
-  | 'settings.backend'
-  | 'settings.splitflap'
-  | 'settings.network'
-  | 'settings.system';
+/** The service's placeholder for an identity field it does not know. */
+export const UNKNOWN = '???';
 
-export const SETTINGS_VIEWS = [
-  'settings.backend',
-  'settings.splitflap',
-  'settings.network',
-  'settings.system',
-] as const;
-
-export type SettingsView = (typeof SETTINGS_VIEWS)[number];
-
-/** The settings section the drawer lands on when Settings itself is clicked. */
-export const DEFAULT_SETTINGS_VIEW: SettingsView = 'settings.backend';
-
-export function isSettingsView(view: View): view is SettingsView {
-  return (SETTINGS_VIEWS as readonly string[]).includes(view);
+/** A field from the service, or null when it is missing or the "???" placeholder. */
+export function known(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed && trimmed !== UNKNOWN ? trimmed : null;
 }
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
@@ -148,17 +136,27 @@ export interface SplitFlapConfig {
   calibration: CalibrationState;
 }
 
+/**
+ * What the shell knows about the service, the receiver and the two long
+ * actions on the System page. Polling fills the first two; the actions set
+ * their own.
+ */
+export type ServiceStatus = 'checking' | 'online' | 'offline' | 'restarting';
+export type ReceiverStatus = 'checking' | 'connected' | 'disconnected' | 'unknown';
+export type GitStatus = 'idle' | 'pulling' | 'updated' | 'failed';
+export type AircraftDbStatus = 'current' | 'updating' | 'failed';
+
 export interface SystemStatus {
-  git: string;
-  csv: string;
-  dump1090: string;
-  service: string;
+  service: ServiceStatus;
+  receiver: ReceiverStatus;
+  git: GitStatus;
+  aircraftDb: AircraftDbStatus;
 }
 
 export interface LogEntry {
   id: number;
   timestamp: string;
-  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
+  level: LogLevel;
   message: string;
   source: string;
 }
