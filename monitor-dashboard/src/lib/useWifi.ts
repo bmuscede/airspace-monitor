@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { addWifiNetwork, fetchWifiNetworks, removeWifiNetwork } from '../api/service';
-import { isAbortError } from './api';
+import { addWifiNetwork, fetchWifiNetworks, removeWifiNetwork } from '../api/network';
+import { isAbortError } from '../api/client';
 import { errorReport, useErrorDialog } from './errorDialog';
 import { useToast } from './toast';
 import type { WifiNetwork } from '../types';

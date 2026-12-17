@@ -11,7 +11,7 @@ The monitor-dashboard is the web-based Command Center for the Airspace Monitor p
 * **Styling:** Tailwind CSS v4 on top of the Airspace Monitor design system (tokens and `am-*` component classes in `src/styles/`)
 * **Type:** Barlow and IBM Plex Mono, self-hosted through `@fontsource` so the Pi needs no internet to draw them
 * **Icons:** Lucide React
-* **Map:** OpenStreetMap raster tiles under the radar, laid out by `lib/mapTiles.ts` (no map library)
+* **Map:** OpenStreetMap raster tiles under the radar, served through the service (`GET /api/map/tiles/...`) and laid out by `lib/mapTiles.ts` (no map library)
 
 ## Architecture
 
@@ -32,9 +32,8 @@ Routes live in the URL hash (`#/history/logbook`), so a reload or a shared link 
 
 ```
 src/
-  api/          Typed calls to the service. service.ts = endpoints that exist; history.ts and
-                reference.ts = endpoints that do not yet, answered by src/mocks/
-  mocks/        Dummy handlers: seeded sample history, reference lookups, simulated latency
+  api/          Every call to the service: one module per service router, all through
+                client.ts. README.md maps each endpoint to its function and its callers
   components/
     ui/         Design-system primitives (Button, Panel, Tag, Switch, dialogs, ...)
     shell/      Sidebar, wordmark, theme switch, app frame
@@ -45,7 +44,6 @@ src/
   views/        One folder per section; each page is a component
   lib/          Hooks and pure helpers (formatting, polling, preferences, routing)
   styles/       tokens.css (theme variables), components.css (am-*), and one sheet per area
-vite/           Dev-server middleware (the dummy airline-logo handler)
 ```
 
 ### Theming and Preferences
@@ -90,19 +88,20 @@ Available on the Settings → System page, allowing for rapid system management:
 3. **Restart Services:** Restarts the underlying Python service without requiring a full OS reboot. Confirms first.
 4. **Shut Down:** Stops the service cleanly via `POST /api/shutdown`, which flushes open contacts and closes the history database. Confirms first, and says that only a power cycle brings it back.
 
-## Sample Data and Missing Endpoints
+## Talking to the Service
 
-Every call to an endpoint the service does not serve yet is marked in the code with `TODO: API call to fetch <description> required` (search for `TODO: API call`), with the endpoint we propose beside it.
+`src/api/` holds every call the dashboard makes. Each module matches a router in `monitor-service/controller/routes/`, and `src/api/README.md` lists every endpoint with the function that calls it and the pages that use it. `src/api/types.ts` mirrors the service's Pydantic models in `controller/schemas/`, so change the two together.
 
-* **History and Aircraft pages** read from `src/api/history.ts`, which answers from a seeded generator in `src/mocks/` (stable per calendar date, with a simulated outage). While `HISTORY_IS_SAMPLE` is true these pages show a **Sample Data** tag. To wire one up, replace the function body with a `getJson()` call from `lib/api.ts`; the wire types in `src/api/types.ts` are the contract.
-* **Reference lookups** (airline, airport and aircraft type names) come from `src/api/reference.ts`, answered by `src/mocks/referenceData.ts` until `GET /api/reference` exists (`REFERENCE_IS_SAMPLE`).
-* **Airline logos** are served in development by a Vite middleware (`vite/mockApi.ts`) from `data/logos/{ICAO}.png` at `GET /api/airlines/{icao}/logo`. A built dashboard has no such handler, so marks fall back to a plane icon until the service serves the route.
-* **Map tiles** are fetched from OpenStreetMap by the browser until the service has a caching tile proxy (`lib/mapTiles.ts`).
-* **Settings controls** without an endpoint are drawn but disabled, with a "Not Wired Up Yet" note: the split-flap live state, serial port list, display tests, adding or removing a character set, per-set fallback flap, quiet hours, module health and re-running calibration; the network's live link and which saved networks are in range; the commit and branch, uptime, aircraft CSV details, log and `history.db` sizes, aircraft DB update progress and a full log download.
+Some endpoints are part of the contract but not yet built on the service (marked `TODO: implement` there). They still answer:
+
+* **Reads** return an empty value of the right shape, so the History and Aircraft pages, reference names and the settings read-outs show their empty states.
+* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence. Airline logos and map tiles fall back to the plane icon and a blank tile.
+
+Notes marked "Not in the Service Yet" sit beside each of these until the service builds it. Quiet hours and the per-set fallback flap are config keys rather than endpoints, so they stay disabled until the service defines those keys.
 
 ## Development Setup
 
-The `vite.config.ts` file includes a proxy configuration. Any fetch requests made to `/api/*` are automatically forwarded to `http://127.0.0.1:8000` to prevent CORS errors while testing against the local Python FastAPI server. The dummy logo handler answers before the proxy.
+The `vite.config.ts` file includes a proxy configuration. Any fetch requests made to `/api/*` are automatically forwarded to `http://127.0.0.1:8000` to prevent CORS errors while testing against the local Python FastAPI server.
 
 ```bash
 # Install dependencies

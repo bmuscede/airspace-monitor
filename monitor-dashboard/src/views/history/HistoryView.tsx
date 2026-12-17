@@ -6,7 +6,7 @@ import type { HistoryBreakdown, HistoryContact, HistoryRange, HistorySeries, His
 import { AirlineMark } from '../../components/flight/AirlineMark';
 import { ColumnChart } from '../../components/history/ColumnChart';
 import type { ChartColumn } from '../../components/history/ColumnChart';
-import { DataState, SampleDataTag } from '../../components/history/DataState';
+import { DataState } from '../../components/history/DataState';
 import { HeatMap } from '../../components/history/HeatMap';
 import { KpiTile } from '../../components/history/KpiTile';
 import { RankList } from '../../components/history/RankList';
@@ -58,7 +58,6 @@ export default function HistoryView() {
     return (
         <div className="am-view">
             <PageHeader breadcrumb={['Monitor']} title="History">
-                <SampleDataTag />
                 <SegmentedControl label="Period" size="sm" options={PERIODS} value={period} onChange={setPeriod} />
             </PageHeader>
 

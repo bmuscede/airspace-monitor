@@ -1,8 +1,12 @@
+import { useCallback } from 'react';
 import { Cpu, Server, SquareSplitVertical, TriangleAlert, Wifi } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, FieldRow, PageHeader, Panel, ReadOnlyGrid, StatusIndicator } from '../../components/ui';
 import type { ReadOnlyItem } from '../../components/ui';
+import { fetchNetworkLink } from '../../api/network';
+import { fetchSystemInfo } from '../../api/system';
 import { formatNumber } from '../../lib/format';
+import { useApi } from '../../lib/useApi';
 import type { View } from '../../lib/navigation';
 import { AIRCRAFT_DB_STATUS } from '../../lib/status';
 import type { Config, SplitFlapConfig, SystemStatus, WifiNetwork } from '../../types';
@@ -98,6 +102,11 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
     const page = SETTINGS_PAGES.overview;
     const keyState = (key: string) => (key.trim() ? 'Set' : 'Not Set');
 
+    const loadLink = useCallback((signal: AbortSignal) => fetchNetworkLink(signal), []);
+    const loadInfo = useCallback((signal: AbortSignal) => fetchSystemInfo(signal), []);
+    const link = useApi(loadLink).data;
+    const version = useApi(loadInfo).data?.version ?? null;
+
     const cards: Card[] = [
         {
             title: 'Backend',
@@ -129,7 +138,7 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
                 { label: 'Character Sets', value: splitFlap.charsets.map(set => set.name).join(', ') },
                 { label: 'Serial Port', value: splitFlap.port.trim() || 'Auto-detect', mono: !!splitFlap.port.trim() },
                 { label: 'Auto Re-home', value: splitFlap.autoRehome.enabled ? 'On' : 'Off', mono: false },
-                // TODO: API call to fetch quiet hours required (splitflap.quiet_hours.* is not defined by the service).
+                // TODO: config keys for quiet hours required (splitflap.quiet_hours.* is not defined by the service).
                 { label: 'Quiet Hours', value: null },
             ],
             note: splitFlap.calibration.calibrated ? formatCalibration(splitFlap.calibration.calibratedAt) : 'Not calibrated',
@@ -139,7 +148,7 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
         {
             title: 'Network',
             icon: Wifi,
-            meta: '/api/wifi',
+            meta: '/api/network/link',
             description: 'How the appliance gets online and how you reach it.',
             facts: [
                 { label: 'Dashboard', value: window.location.origin },
@@ -148,27 +157,25 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
                     value: networks.length === 0 ? 'None' : networks.length === 1 ? networks[0].ssid : `${networks[0].ssid} +${networks.length - 1}`,
                     mono: false,
                 },
-                // TODO: API call to fetch the live network link (SSID, signal, IP address) required.
-                { label: 'Connected To', value: null },
-                { label: 'Signal', value: null },
-                { label: 'IP Address', value: null },
+                { label: 'Connected To', value: link?.ssid ?? null, mono: false },
+                { label: 'Signal', value: link?.signal_dbm != null ? `${link.signal_dbm} dBm` : null },
+                { label: 'IP Address', value: link?.ip_address ?? null },
             ],
-            note: 'The live link is not reported yet',
+            note: link?.ssid ? `Online through ${link.interface}` : 'The live link is not reported yet',
             view: 'settings.network',
             open: 'Open Network',
         },
         {
             title: 'System',
             icon: Cpu,
-            meta: '/api/state',
+            meta: '/api/system/info',
             description: 'Hardware output, data files and power.',
             facts: [
                 { label: 'Hardware Output', value: displayMode, mono: false },
                 { label: 'Aircraft Database', value: AIRCRAFT_DB_STATUS[systemStatus.aircraftDb].text, mono: false },
                 { label: 'History Database', value: historyContactCount === null ? null : `${formatNumber(historyContactCount)} contacts` },
                 { label: 'Config File', value: 'monitor-service/config.json' },
-                // TODO: API call to fetch the running code version (commit and branch) required.
-                { label: 'Code Version', value: null },
+                { label: 'Code Version', value: version && (version.branch ? `${version.commit} · ${version.branch}` : version.commit) },
             ],
             note: 'Restart and shut down are on this page',
             view: 'settings.system',

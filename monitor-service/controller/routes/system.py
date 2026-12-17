@@ -3,12 +3,19 @@ import subprocess
 from fastapi import APIRouter, BackgroundTasks
 
 from controller.routes.deps import ControllerDep
+from controller.schemas.system import AircraftDbUpdate, SystemInfo
 from utils.logs import GetLogger
 
 router = APIRouter(prefix="/api", tags=["system"])
 
 logger = GetLogger("API")
 
+
+@router.get("/system/info")
+def get_system_info() -> SystemInfo:
+    """Code version, service start time, the aircraft CSV in use, and the log and history.db sizes."""
+    # TODO: implement (empty until then).
+    return SystemInfo()
 
 @router.post("/git-pull")
 def git_pull():
@@ -44,6 +51,12 @@ def update_aircraft_db(background_tasks: BackgroundTasks, controller: Controller
     background_tasks.add_task(controller.aircraftDB.DownloadDatabase)
     logger.info("Aircraft database update started in background.")
     return {"status": "started"}
+
+@router.get("/update-db")
+def get_aircraft_db_update() -> AircraftDbUpdate:
+    """Progress of the download POST /api/update-db started, and how the last one ended."""
+    # TODO: implement (empty until then).
+    return AircraftDbUpdate()
 
 @router.post("/restart-service")
 def restart_service():

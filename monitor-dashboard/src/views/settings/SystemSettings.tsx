@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Cpu, Download, GitPullRequest, Power, RefreshCw } from 'lucide-react';
 import {
     Button,
@@ -12,7 +12,12 @@ import {
     SegmentedControl,
     StatusIndicator,
 } from '../../components/ui';
-import { formatNumber } from '../../lib/format';
+import { downloadLogFile } from '../../api/logs';
+import { fetchSystemInfo } from '../../api/system';
+import { errorReport, useErrorDialog } from '../../lib/errorDialog';
+import { formatBytes, formatNumber, formatUptime, formatWhen } from '../../lib/format';
+import { useApi } from '../../lib/useApi';
+import { useNow } from '../../lib/useNow';
 import { AIRCRAFT_DB_STATUS, GIT_STATUS, RECEIVER_STATUS } from '../../lib/status';
 import type { SystemStatus } from '../../types';
 import { SETTINGS_PAGES } from './pages';
@@ -27,6 +32,8 @@ interface SystemSettingsProps {
     switchingMode: boolean;
     onGitPull: () => void;
     onCsvUpdate: () => void;
+    /** 0 to 1 while the aircraft database downloads, when the service knows. */
+    aircraftDbProgress: number | null;
     onRestart: () => void;
     onShutdown: () => void;
     /** Contacts the history database is holding, from /api/history/stats. */
@@ -40,35 +47,63 @@ export default function SystemSettings({
     switchingMode,
     onGitPull,
     onCsvUpdate,
+    aircraftDbProgress,
     onRestart,
     onShutdown,
     historyContactCount,
 }: SystemSettingsProps) {
     const [confirmRestart, setConfirmRestart] = useState(false);
     const [confirmShutdown, setConfirmShutdown] = useState(false);
+    const [downloading, setDownloading] = useState(false);
+    const { showError } = useErrorDialog();
+    const now = useNow();
+
+    const loadInfo = useCallback((signal: AbortSignal) => fetchSystemInfo(signal), []);
+    const info = useApi(loadInfo).data;
+    const version = info?.version ?? null;
+    const startedAt = info?.started_at ?? null;
+
+    const handleDownloadLog = async () => {
+        setDownloading(true);
+        try {
+            await downloadLogFile();
+        } catch (err) {
+            showError(errorReport('Log not downloaded', err));
+        } finally {
+            setDownloading(false);
+        }
+    };
 
     const restarting = systemStatus.service === 'restarting';
     const mode: DisplayMode = displayMode === 'Split-Flap' ? 'Split-Flap' : 'E-Ink';
     const git = GIT_STATUS[systemStatus.git];
     const aircraftDb = AIRCRAFT_DB_STATUS[systemStatus.aircraftDb];
+    const aircraftDbText =
+        systemStatus.aircraftDb === 'updating' && aircraftDbProgress !== null
+            ? `${aircraftDb.text} ${Math.round(aircraftDbProgress * 100)}%`
+            : aircraftDb.text;
     const page = SETTINGS_PAGES.system;
 
     return (
         <div className="am-page">
             <PageHeader breadcrumb={page.breadcrumb} title={page.title} description={page.description} />
 
-            <Panel title="This Appliance" icon={Cpu} meta="/api/state">
-                {/* TODO: API call to fetch the appliance's build and uptime (commit and branch, service start time, aircraft CSV rows and date, log and history.db sizes) required. */}
+            <Panel title="This Appliance" icon={Cpu} meta="/api/system/info">
                 <ReadOnlyGrid
                     items={[
-                        { label: 'Code Version', value: null },
-                        { label: 'Service Uptime', value: null },
-                        { label: 'Started', value: null },
+                        { label: 'Code Version', value: version && (version.branch ? `${version.commit} · ${version.branch}` : version.commit) },
+                        { label: 'Service Uptime', value: startedAt === null ? null : formatUptime(startedAt, now) },
+                        { label: 'Started', value: startedAt === null ? null : formatWhen(startedAt, now) },
                         { label: 'Receiver Link', value: RECEIVER_STATUS[systemStatus.receiver].text, mono: false },
                         { label: 'Config File', value: 'monitor-service/config.json' },
                         {
                             label: 'History Database',
-                            value: historyContactCount === null ? null : `${formatNumber(historyContactCount)} contacts`,
+                            value:
+                                historyContactCount === null
+                                    ? null
+                                    : [`${formatNumber(historyContactCount)} contacts`, info?.history_db_bytes != null && formatBytes(info.history_db_bytes)]
+                                          .filter(Boolean)
+                                          .join(' · '),
                         },
                     ]}
                 />
@@ -118,28 +153,25 @@ export default function SystemSettings({
                 </FieldRow>
                 <FieldRow align="center" label="Aircraft Database" help="The registration and type CSV behind every “A21N · C-GJWO” on the displays.">
                     <div className="ax-set-action">
-                        <StatusIndicator state={aircraftDb.state}>{aircraftDb.text}</StatusIndicator>
+                        <StatusIndicator state={aircraftDb.state}>{aircraftDbText}</StatusIndicator>
                         <Button icon={Download} disabled={systemStatus.aircraftDb === 'updating'} onClick={onCsvUpdate}>
                             Update Now
                         </Button>
                     </div>
-                    {/* TODO: API call to fetch aircraft database update progress and completion required; the service answers as soon as the download starts. */}
                     <Hint className="text-right">
-                        The service answers as soon as the download starts and never reports progress, so this row can only say that it
-                        began.
+                        <span className="code">GET /api/update-db</span> follows the download to the end
+                        {info?.aircraft_db ? `; the CSV in use has ${formatNumber(info.aircraft_db.rows)} rows` : ''}.
                     </Hint>
                 </FieldRow>
                 <FieldRow align="center" label="Live Log" help="Kept in tmpfs so the SD card survives; cleared on every boot.">
-                    {/* TODO: API call to fetch the whole live log file required; /api/logs returns only the last 200 parsed lines. */}
                     <div className="ax-set-action">
-                        <StatusIndicator state="unknown">No Endpoint</StatusIndicator>
-                        <Button icon={Download} disabled title="Downloading the log file needs an endpoint that serves it.">
+                        {info?.live_log_bytes != null && <span className="code text-ink-muted">{formatBytes(info.live_log_bytes)}</span>}
+                        <Button icon={Download} busy={downloading} disabled={downloading} onClick={() => void handleDownloadLog()}>
                             Download
                         </Button>
                     </div>
                     <Hint className="text-right">
-                        Disabled: <span className="code">/api/logs</span> returns the last 200 parsed lines for Live Logs, not the file
-                        itself.
+                        The whole file, from <span className="code">GET /api/logs/file</span>. Live Logs shows only the last 200 lines.
                     </Hint>
                 </FieldRow>
             </Panel>
@@ -172,9 +204,9 @@ export default function SystemSettings({
             </Panel>
 
             <p className="helper am-footnote">
-                Four of these are live endpoints: <span className="code">POST /api/git-pull</span>, <span className="code">/api/update-db</span>
-                , <span className="code">/api/restart-service</span> and <span className="code">/api/shutdown</span>. Still missing: commit and
-                branch, uptime, the CSV's row count and date, the log and database sizes, and an endpoint that serves the log file.
+                The actions are <span className="code">POST /api/git-pull</span>, <span className="code">/api/update-db</span>,{' '}
+                <span className="code">/api/restart-service</span> and <span className="code">/api/shutdown</span>. The figures above come
+                from <span className="code">GET /api/system/info</span>.
             </p>
 
             <ConfirmDialog

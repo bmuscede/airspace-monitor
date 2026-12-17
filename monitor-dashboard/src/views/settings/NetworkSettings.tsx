@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Plus, RefreshCw, Server, Trash2, Wifi } from 'lucide-react';
 import {
     Button,
@@ -13,6 +13,11 @@ import {
     Tag,
     TextField,
 } from '../../components/ui';
+import { fetchNetworkLink, fetchVisibleNetworks } from '../../api/network';
+import type { NetworkLink, VisibleNetwork } from '../../api/types';
+import { formatUptime } from '../../lib/format';
+import { useApi } from '../../lib/useApi';
+import { useNow } from '../../lib/useNow';
 import type { WifiNetwork } from '../../types';
 import { SETTINGS_PAGES } from './pages';
 
@@ -27,12 +32,41 @@ interface NetworkSettingsProps {
     onRemove: (ssid: string) => Promise<boolean>;
 }
 
+/** A saved network's tag: connected, in range, out of range, or not known when the scan heard nothing. */
+function NetworkTag({ ssid, link, visible }: { ssid: string; link: NetworkLink | undefined; visible: VisibleNetwork[] | undefined }) {
+    if (link?.ssid === ssid) {
+        return (
+            <Tag tone="signal" shape="nominal">
+                Connected
+            </Tag>
+        );
+    }
+    if (visible && visible.length > 0) {
+        return visible.some(network => network.ssid === ssid) ? (
+            <Tag shape="nominal">In Range</Tag>
+        ) : (
+            <Tag shape="unknown">Out of Range</Tag>
+        );
+    }
+    return (
+        <Tag shape="unknown" title="Whether this network is in range is not reported yet.">
+            State Unknown
+        </Tag>
+    );
+}
+
 export default function NetworkSettings({ networks, loading, failed, busy, onReload, onAdd, onRemove }: NetworkSettingsProps) {
     const [ssid, setSsid] = useState('');
     const [password, setPassword] = useState('');
     const [pendingRemoval, setPendingRemoval] = useState<WifiNetwork | null>(null);
     const page = SETTINGS_PAGES.network;
     const cannotAdd = !ssid.trim() || busy;
+    const now = useNow();
+
+    const loadLink = useCallback((signal: AbortSignal) => fetchNetworkLink(signal), []);
+    const loadVisible = useCallback((signal: AbortSignal) => fetchVisibleNetworks(signal), []);
+    const link = useApi(loadLink).data;
+    const visible = useApi(loadVisible).data;
 
     const handleAdd = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -48,16 +82,18 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
         <div className="am-page">
             <PageHeader breadcrumb={page.breadcrumb} title={page.title} description={page.description} />
 
-            <Panel title="Connection" icon={Wifi} meta="wlan0">
-                {/* TODO: API call to fetch the live network link (associated SSID, signal, IP address, hostname, link uptime) required: iwgetid, iwconfig and hostname -I on the Pi. */}
+            <Panel title="Connection" icon={Wifi} meta={link?.interface ?? 'wlan0'}>
                 <ReadOnlyGrid
                     items={[
-                        { label: 'Network', value: null },
-                        { label: 'Signal', value: null },
-                        { label: 'IP Address', value: null },
-                        { label: 'Hostname', value: null },
+                        { label: 'Network', value: link?.ssid ?? null },
+                        { label: 'Signal', value: link?.signal_dbm != null ? `${link.signal_dbm} dBm` : null },
+                        { label: 'IP Address', value: link?.ip_address ?? null },
+                        { label: 'Hostname', value: link?.hostname ?? null },
                         { label: 'Dashboard', value: window.location.origin },
-                        { label: 'Uptime on This Link', value: null },
+                        {
+                            label: 'Uptime on This Link',
+                            value: link?.connected_since != null ? formatUptime(link.connected_since, now) : null,
+                        },
                     ]}
                 />
                 <div className="mt-4">
@@ -86,10 +122,7 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
                                     <Icon icon={Wifi} />
                                 </span>
                                 <span className="readout min-w-0 flex-1">{network.ssid}</span>
-                                {/* TODO: API call to fetch which saved networks are in range and which one is connected required (wpa_cli scan_results). */}
-                                <Tag shape="unknown" title="Whether this network is in range is not reported yet.">
-                                    State Unknown
-                                </Tag>
+                                <NetworkTag ssid={network.ssid} link={link} visible={visible} />
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -183,10 +216,11 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
             </Panel>
 
             <p className="helper am-footnote">
-                The list, add and remove are live today: <span className="code">GET/POST /api/wifi</span> and{' '}
+                The list, add and remove are <span className="code">GET/POST /api/wifi</span> and{' '}
                 <span className="code">DELETE /api/wifi/{'{ssid}'}</span>, rewriting <span className="code">wpa_supplicant.conf</span> and
-                reconfiguring <span className="code">wlan0</span> each time. The Connection panel and the per-network in-range state are
-                the parts still waiting on the service.
+                reconfiguring <span className="code">wlan0</span> each time. The Connection panel reads{' '}
+                <span className="code">GET /api/network/link</span>, and each network's state the last scan,{' '}
+                <span className="code">GET /api/network/scan</span>.
             </p>
 
             <ConfirmDialog

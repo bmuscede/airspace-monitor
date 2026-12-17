@@ -1,16 +1,17 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Info, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { cx } from '../../lib/cx';
 import { Button } from './Button';
 import { Icon } from './Icon';
+import { TextField } from './TextField';
 
 /**
  * Escape closes the dialog, and focus moves into it when it opens — once. The
  * page behind keeps polling and re-rendering, so the handler is read through a
  * ref rather than re-subscribed, or focus would jump back every few seconds.
  */
-function useDialogKeys(open: boolean, onEscape: () => void, focusRef: RefObject<HTMLButtonElement | null>) {
+function useDialogKeys(open: boolean, onEscape: () => void, focusRef: RefObject<HTMLElement | null>) {
     const escape = useRef(onEscape);
     useEffect(() => {
         escape.current = onEscape;
@@ -142,6 +143,84 @@ export function ErrorDialog({ title, message, detail, remaining = 0, onDismiss }
                     </Button>
                 </div>
             </div>
+        </div>
+    );
+}
+
+interface PromptDialogProps {
+    open: boolean;
+    /** A sentence or question, in sentence case: "Show text on the flaps?" */
+    title: string;
+    description: ReactNode;
+    /** The field's label: "Text". */
+    label: string;
+    placeholder?: string;
+    /** Repeats the action: "Show Text", "Add Set". */
+    confirmLabel: string;
+    /** A reason the value cannot be used, or null when it can. */
+    validate?: (value: string) => string | null;
+    onConfirm: (value: string) => void;
+    onCancel: () => void;
+}
+
+/** Asks for one value. Mounted fresh on each open, so it never shows the last answer. */
+export function PromptDialog(props: PromptDialogProps) {
+    if (!props.open) return null;
+    return <PromptDialogBody {...props} />;
+}
+
+function PromptDialogBody({ title, description, label, placeholder, confirmLabel, validate, onConfirm, onCancel }: PromptDialogProps) {
+    const [value, setValue] = useState('');
+    const inputRef = useRef<HTMLInputElement>(null);
+    const ids = useId();
+    useDialogKeys(true, onCancel, inputRef);
+
+    const problem = value.trim() ? (validate?.(value) ?? null) : null;
+    const usable = !!value.trim() && problem === null;
+
+    return (
+        <div className="am-scrim" onClick={onCancel}>
+            <form
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={`${ids}-t`}
+                aria-describedby={`${ids}-d`}
+                className="am-dialog"
+                onClick={event => event.stopPropagation()}
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (usable) onConfirm(value);
+                }}
+            >
+                <div className="am-dialog__head">
+                    <span className="am-tone-signal">
+                        <Icon icon={Info} size={20} />
+                    </span>
+                    <h2 id={`${ids}-t`} className="am-dialog__title heading-3">
+                        {title}
+                    </h2>
+                </div>
+                <div id={`${ids}-d`} className="am-dialog__body body">
+                    <p className="mb-4">{description}</p>
+                    <TextField
+                        ref={inputRef}
+                        label={label}
+                        width="full"
+                        placeholder={placeholder}
+                        value={value}
+                        error={problem}
+                        onChange={event => setValue(event.target.value)}
+                    />
+                </div>
+                <div className="am-dialog__foot">
+                    <Button variant="ghost" onClick={onCancel}>
+                        Cancel
+                    </Button>
+                    <Button type="submit" variant="primary" disabled={!usable}>
+                        {confirmLabel}
+                    </Button>
+                </div>
+            </form>
         </div>
     );
 }

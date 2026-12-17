@@ -5,7 +5,7 @@ import type { HistoryContact, VisitKind } from '../../api/types';
 import { AirlineMark } from '../../components/flight/AirlineMark';
 import { FlightTicket } from '../../components/flight/FlightTicket';
 import { visitTicket } from '../../components/flight/ticketContent';
-import { DataState, SampleDataTag } from '../../components/history/DataState';
+import { DataState } from '../../components/history/DataState';
 import { DayStrip } from '../../components/history/DayStrip';
 import { Button, EmptyState, Icon, PageHeader, Panel, SegmentedControl, Tag, TextField } from '../../components/ui';
 import { cx } from '../../lib/cx';
@@ -132,7 +132,6 @@ export default function LogbookView() {
     return (
         <>
             <PageHeader breadcrumb={['History', 'Logbook']} title="Logbook">
-                <SampleDataTag />
                 <Button icon={Download} title="Save this day’s visits as a CSV file" onClick={exportDay} disabled={contacts.length === 0}>
                     Export Day
                 </Button>

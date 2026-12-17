@@ -126,3 +126,26 @@ export function describeSeconds(value: number): string {
 export function percent(part: number, whole: number): number {
     return whole ? Math.round((part / whole) * 100) : 0;
 }
+
+/** 1536 → "1.5 KB", 48_234_496 → "46 MB". */
+export function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes < 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+    }
+    return `${unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+/** Time since an instant, coarsely: "3 d 4 h", "5 h 12 min", "8 min". `now` is in ms. */
+export function formatUptime(sinceSeconds: number, now: number): string {
+    const minutes = Math.max(0, Math.floor((now / 1000 - sinceSeconds) / 60));
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    if (days > 0) return `${days} d ${hours} h`;
+    if (hours > 0) return `${hours} h ${minutes % 60} min`;
+    return `${minutes} min`;
+}

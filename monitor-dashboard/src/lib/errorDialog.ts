@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { describeError } from './api';
+import { describeError } from '../api/client';
 
 export interface ErrorReport {
     /** What the user was trying to do, e.g. "Changes not saved". */

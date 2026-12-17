@@ -1,14 +1,10 @@
+import { mapTileUrl } from '../api/maps';
+
 /**
  * Slippy-map tiles laid out under the radar so the map's scale matches the
  * scope's: the range ring is `rangeNm` from the receiver, on the map as on the
  * scope. Pure geometry, kept apart from React so it can be tested alone.
  */
-
-// TODO: API call to fetch map tiles required. Proposed: a caching tile proxy on the service,
-// GET /api/map/tiles/{z}/{x}/{y}.png, so the Pi fetches each tile once (OpenStreetMap's tile
-// policy asks for caching) and the map still draws when the Pi has no internet. Until then the
-// browser asks OpenStreetMap directly, and a tile that cannot be fetched simply stays blank.
-export const MAP_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 export const TILE_SIZE = 256;
 
@@ -69,7 +65,7 @@ export function layoutTiles(lat: number, lon: number, rangeNm: number, width: nu
             const wrapped = ((tx % tilesAcross) + tilesAcross) % tilesAcross;
             tiles.push({
                 key: `${zoom}/${tx}/${ty}`,
-                url: MAP_TILE_URL.replace('{z}', String(zoom)).replace('{x}', String(wrapped)).replace('{y}', String(ty)),
+                url: mapTileUrl(zoom, wrapped, ty),
                 left: width / 2 + (tx * TILE_SIZE - centreX) * scale,
                 top: height / 2 + (ty * TILE_SIZE - centreY) * scale,
                 size,

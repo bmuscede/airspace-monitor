@@ -315,12 +315,24 @@ router per area of the dashboard from `controller/routes/`:
 | `live.py` | `/api/flights`, `/api/state`, `/api/mode` |
 | `config.py` | `/api/config` |
 | `history.py` | `/api/history/*` |
-| `network.py` | `/api/wifi` |
-| `system.py` | `/api/git-pull`, `/api/update-db`, `/api/restart-service`, `/api/shutdown` |
-| `logs.py` | `/api/logs` |
+| `reference.py` | `/api/reference`, `/api/airlines/{icao}/logo` |
+| `maps.py` | `/api/map/tiles/{z}/{x}/{y}.png` |
+| `network.py` | `/api/wifi`, `/api/network/link`, `/api/network/scan` |
+| `splitflap.py` | `/api/splitflap/*` |
+| `system.py` | `/api/system/info`, `/api/git-pull`, `/api/update-db`, `/api/restart-service`, `/api/shutdown` |
+| `logs.py` | `/api/logs`, `/api/logs/file` |
 
 Each router is tagged with its area, so FastAPI's `/docs` page groups the
-endpoints the same way. Routes reach the running Controller through the
+endpoints the same way. Request and response models live in
+`controller/schemas/`, one module per area. Each mirrors a section of the
+dashboard's `src/api/types.ts`, so change the two together.
+
+Endpoints marked `TODO: implement` are part of the contract but not built
+yet. One that returns data answers an empty value of its model (`[]`, zero
+counts, null fields), so the dashboard shows its empty state. An action, file
+or image answers `501` through `routes/deps.not_implemented()`, with a
+sentence the dashboard's error dialog shows. `tests/test_api_contract.py`
+holds each of them to that until it is built. Routes reach the running Controller through the
 `ControllerDep` dependency (`routes/deps.py`), which reads what
 `Controller.Run()` attached with `api.AttachController()`. A test can therefore
 serve the app with a stand-in controller and nothing else

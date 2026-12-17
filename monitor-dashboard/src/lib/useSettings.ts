@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { assertStatus, getJson, isAbortError, postJson } from './api';
+import { assertStatus, isAbortError } from '../api/client';
+import { fetchConfig, updateConfig } from '../api/config';
 import { DEFAULT_CONFIG, normalizeConfig, toConfigPayload } from './config';
 import { DEFAULT_SPLITFLAP, normalizeSplitFlap, toSplitFlapPayload } from './splitflap';
 import { errorReport, useErrorDialog } from './errorDialog';
@@ -94,7 +95,7 @@ export function useSettings(): SettingsController {
         const load = async () => {
             setLoading(true);
             try {
-                const payload = await getJson<unknown>('/api/config', { signal: controller.signal });
+                const payload = await fetchConfig(controller.signal);
                 const nextConfig = normalizeConfig(payload, DEFAULT_CONFIG);
                 const nextSplitFlap = normalizeSplitFlap(payload, DEFAULT_SPLITFLAP);
 
@@ -140,7 +141,7 @@ export function useSettings(): SettingsController {
     const post = useCallback(
         async (payload: Record<string, unknown>, failure: string): Promise<boolean> => {
             try {
-                const reply = await postJson<unknown>('/api/config', payload);
+                const reply = await updateConfig(payload);
                 assertStatus(reply, ['saved', 'no changes'], 'The service did not save the changes.');
 
                 const ignored = ignoredKeys(reply);

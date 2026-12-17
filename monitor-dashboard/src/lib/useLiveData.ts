@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { fetchFlights, fetchLogs, fetchServiceState } from '../api/service';
-import { isAbortError } from './api';
+import { fetchFlights, fetchServiceState } from '../api/live';
+import { fetchLogs } from '../api/logs';
+import { isAbortError } from '../api/client';
 import type { Flight, LogEntry, ReceiverStatus, ServiceStatus } from '../types';
 
 // TODO: See about not hardcoding these intervals.

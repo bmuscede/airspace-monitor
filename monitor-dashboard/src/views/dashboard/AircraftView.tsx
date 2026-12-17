@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import { Eye, RefreshCw } from 'lucide-react';
+import { Eye, Plane, RefreshCw } from 'lucide-react';
 import { fetchOperators, fetchRareTypes, fetchRegulars } from '../../api/history';
 import type { HistoryRange, OperatorStats, RareType, RegularAircraft } from '../../api/types';
 import { AirlineMark } from '../../components/flight/AirlineMark';
-import { DataState, SampleDataTag } from '../../components/history/DataState';
-import { PageHeader, Panel, SegmentedControl, Tag } from '../../components/ui';
+import { DataState } from '../../components/history/DataState';
+import { EmptyState, PageHeader, Panel, SegmentedControl, Tag } from '../../components/ui';
 import { formatDayRelative, formatNumber, formatWhen, percent } from '../../lib/format';
 import { useReference } from '../../lib/reference';
 import type { Reference } from '../../lib/reference';
@@ -52,7 +52,6 @@ export default function AircraftView() {
     return (
         <div className="am-view">
             <PageHeader breadcrumb={['Dashboard', 'Aircraft']} title="Aircraft">
-                <SampleDataTag />
                 <SegmentedControl label="Period" size="sm" options={PERIODS} value={period} onChange={setPeriod} />
             </PageHeader>
 
@@ -69,7 +68,11 @@ export default function AircraftView() {
                             </p>
                         )}
                     </div>
-                    {operators.data ? (
+                    {operators.data && operators.data.operators.length === 0 ? (
+                        <EmptyState icon={Plane} title="No Airlines Yet">
+                            Airlines and operators appear here once the receiver has logged visits in this period.
+                        </EmptyState>
+                    ) : operators.data ? (
                         <OperatorCards operators={operators.data.operators} total={operators.data.visit_count} />
                     ) : (
                         <DataState error={operators.error} onRetry={operators.reload} what="the airlines seen" />
@@ -81,9 +84,11 @@ export default function AircraftView() {
                         title="Regulars"
                         icon={RefreshCw}
                         meta={`Top ${REGULARS_PER_OPERATOR} per airline · ${LOOKBACK_DAYS} days`}
-                        flush={!!regulars.data}
+                        flush={!!regulars.data && regulars.data.length > 0}
                     >
-                        {regulars.data ? (
+                        {regulars.data && regulars.data.length === 0 ? (
+                            <p className="helper ax-h-muted">Aircraft that keep coming back appear here once the receiver has logged visits.</p>
+                        ) : regulars.data ? (
                             <RegularsTable regulars={regulars.data} />
                         ) : (
                             <DataState error={regulars.error} onRetry={regulars.reload} what="the regular aircraft" />
@@ -91,7 +96,7 @@ export default function AircraftView() {
                     </Panel>
                     <Panel title="Rare Visitors" icon={Eye} meta={`Under ${RARE_BELOW} visits`}>
                         {rare.data ? (
-                            <RareList types={rare.data} />
+                            <RareList types={rare.data} logged={!!regulars.data && regulars.data.length > 0} />
                         ) : (
                             <DataState error={rare.error} onRetry={rare.reload} what="the rare visitors" />
                         )}
@@ -233,12 +238,17 @@ function RegularsTable({ regulars }: { regulars: readonly RegularAircraft[] }) {
     );
 }
 
-function RareList({ types }: { types: readonly RareType[] }) {
+/** `logged` is false when nothing at all was logged in the window, which also leaves no rare types. */
+function RareList({ types, logged }: { types: readonly RareType[]; logged: boolean }) {
     const reference = useReference();
     const now = useNow();
 
     if (types.length === 0) {
-        return <p className="helper ax-h-muted">Every type seen in the last {LOOKBACK_DAYS} days has come by at least {RARE_BELOW} times.</p>;
+        return logged ? (
+            <p className="helper ax-h-muted">Every type seen in the last {LOOKBACK_DAYS} days has come by at least {RARE_BELOW} times.</p>
+        ) : (
+            <p className="helper ax-h-muted">Rare types appear here once the receiver has logged visits.</p>
+        );
     }
 
     return (

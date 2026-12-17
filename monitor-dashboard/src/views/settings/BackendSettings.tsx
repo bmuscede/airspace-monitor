@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Activity, Clock, Eye, EyeOff, Plane, Radar, SquareSplitVertical, Terminal } from 'lucide-react';
 import { Button, ConfirmDialog, FieldRow, Hint, Notice, PageHeader, Panel, SaveBar, SegmentedControl, TextField } from '../../components/ui';
+import { fetchSystemInfo } from '../../api/system';
 import { changedConfigKeys, configWarnings, shortensRetention, validateConfig } from '../../lib/config';
-import { describeSeconds, formatNumber } from '../../lib/format';
+import { describeSeconds, formatBytes, formatNumber } from '../../lib/format';
 import { numberValue, parseNumberInput } from '../../lib/forms';
+import { useApi } from '../../lib/useApi';
 import { LOG_LEVELS } from '../../types';
 import type { Config, LogLevel, NumericConfigKey } from '../../types';
 import { SETTINGS_PAGES } from './pages';
@@ -39,6 +41,9 @@ export default function BackendSettings({
 }: BackendSettingsProps) {
     const [revealed, setRevealed] = useState<Record<KeyField, boolean>>({ flightaware_api_key: false, openweathermap_api_key: false });
     const [confirmRetention, setConfirmRetention] = useState(false);
+
+    const loadInfo = useCallback((signal: AbortSignal) => fetchSystemInfo(signal), []);
+    const historyDbBytes = useApi(loadInfo).data?.history_db_bytes ?? null;
 
     const errors = validateConfig(config);
     const warnings = configWarnings(config);
@@ -218,13 +223,19 @@ export default function BackendSettings({
                     {shortening && (
                         <Hint tone="caution">Shorter than the saved {savedConfig.history_retention_days} days, so saving asks first.</Hint>
                     )}
-                    {/* TODO: API call to fetch the size of history.db required (only the contact count is reported, by /api/history/stats). */}
                     <Hint>
                         {historyContactCount === null ? (
                             'The number of contacts held could not be read just now.'
                         ) : (
                             <>
-                                Now holding <span className="code">{formatNumber(historyContactCount)}</span> contacts.
+                                Now holding <span className="code">{formatNumber(historyContactCount)}</span> contacts
+                                {historyDbBytes != null && (
+                                    <>
+                                        {' '}
+                                        in <span className="code">{formatBytes(historyDbBytes)}</span>
+                                    </>
+                                )}
+                                .
                             </>
                         )}{' '}
                         Shortening this deletes rows on the next sweep.

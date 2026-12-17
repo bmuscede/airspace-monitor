@@ -1,10 +1,26 @@
-from typing import Optional
+from datetime import date as Date
+from typing import List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Path, Query
 
 from controller.routes.deps import ControllerDep
+from controller.schemas.history import (
+    AircraftVisits,
+    HistoryBreakdown,
+    HistoryContact,
+    HistoryDay,
+    HistoryHeatmap,
+    HistoryRange,
+    HistorySeries,
+    HistorySummary,
+    OperatorsReport,
+    RareType,
+    RegularAircraft,
+)
 
 router = APIRouter(prefix="/api/history", tags=["history"])
+
+HEX_PATTERN = r"^[0-9A-Fa-f]{6}$"
 
 
 @router.get("/contacts")
@@ -32,3 +48,83 @@ def get_history_stats(controller: ControllerDep, range: str = Query("today", pat
     busiest hour of the day.
     """
     return controller.GetHistoryStats(range)
+
+
+# --- Logbook and Timeline ---------------------------------------------------
+
+@router.get("/days")
+def get_history_days(count: int = Query(14, ge=1, le=90)) -> List[HistoryDay]:
+    """Contacts and distinct aircraft per local day for the last `count` days, oldest first."""
+    # TODO: implement (empty until then).
+    return []
+
+@router.get("/days/{date}/contacts")
+def get_day_contacts(date: Date = Path(description="Local date, YYYY-MM-DD.")) -> List[HistoryContact]:
+    """Every visit that started on a local date, earliest first, open ones included."""
+    # TODO: implement (empty until then).
+    return []
+
+@router.get("/aircraft/{hex}")
+def get_aircraft_visits(
+    hex: str = Path(pattern=HEX_PATTERN),
+    limit: int = Query(4, ge=1, le=50),
+) -> AircraftVisits:
+    """One airframe's visits, newest first, with the total retained."""
+    # TODO: implement (empty until then).
+    return AircraftVisits(hex=hex.lower())
+
+
+# --- Overview ---------------------------------------------------------------
+
+@router.get("/summary")
+def get_history_summary(range: HistoryRange = Query("today")) -> HistorySummary:
+    """Headline counts, the comparison with the span before, sparklines, busiest hour, typical visit and records."""
+    # TODO: implement (empty until then).
+    return HistorySummary.empty(range)
+
+@router.get("/series")
+def get_history_series(range: HistoryRange = Query("today")) -> HistorySeries:
+    """Contacts per hour (today) or per day, with outages and the average."""
+    # TODO: implement (empty until then).
+    return HistorySeries.empty(range)
+
+@router.get("/breakdown")
+def get_history_breakdown(range: HistoryRange = Query("today")) -> HistoryBreakdown:
+    """Top operators and aircraft types, closeness bands and busiest routes."""
+    # TODO: implement (empty until then).
+    return HistoryBreakdown(range=range)
+
+@router.get("/heatmap")
+def get_history_heatmap(days: int = Query(28, ge=7, le=90)) -> HistoryHeatmap:
+    """Average contacts for each weekday and hour over the last `days` full days."""
+    # TODO: implement (empty until then).
+    return HistoryHeatmap.empty(days)
+
+
+# --- Aircraft page ----------------------------------------------------------
+
+@router.get("/operators")
+def get_operators(range: HistoryRange = Query("30d")) -> OperatorsReport:
+    """Every operator seen in the period: visits, aircraft, type mix and most-seen airframe."""
+    # TODO: implement (empty until then).
+    return OperatorsReport(range=range)
+
+@router.get("/regulars")
+def get_regulars(
+    days: int = Query(90, ge=1, le=365),
+    per_operator: int = Query(3, ge=1, le=50),
+    limit: int = Query(10, ge=1, le=100),
+) -> List[RegularAircraft]:
+    """The airframes seen most often, at most `per_operator` from any one operator."""
+    # TODO: implement (empty until then).
+    return []
+
+@router.get("/rare")
+def get_rare_types(
+    days: int = Query(90, ge=1, le=365),
+    max_visits: int = Query(100, ge=1),
+    limit: int = Query(4, ge=1, le=50),
+) -> List[RareType]:
+    """Aircraft types seen fewer than `max_visits` times in the period, rarest first."""
+    # TODO: implement (empty until then).
+    return []

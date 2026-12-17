@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Activity, Cpu, MoonStar, Plus, RefreshCw, SquareSplitVertical, Terminal, Trash2, Wrench, X } from 'lucide-react';
 import {
     Button,
@@ -9,13 +9,29 @@ import {
     Notice,
     PageHeader,
     Panel,
+    PromptDialog,
     SaveBar,
     Select,
     StatusIndicator,
     Switch,
+    Tag,
     TextField,
 } from '../../components/ui';
+import type { StatusState } from '../../components/ui/types';
+import {
+    createCharset,
+    deleteCharset,
+    fetchModuleHealth,
+    fetchSerialPorts,
+    fetchSplitFlapState,
+    runCalibration,
+    runDisplayTest,
+} from '../../api/splitflap';
+import type { DisplayTest, ModuleState } from '../../api/types';
 import { cx } from '../../lib/cx';
+import { errorReport, useErrorDialog } from '../../lib/errorDialog';
+import { useToast } from '../../lib/toast';
+import { useApi } from '../../lib/useApi';
 import { numberValue, parseNumberInput } from '../../lib/forms';
 import {
     DEFAULT_CHARSET_NAME,
@@ -48,10 +64,25 @@ interface SplitFlapSettingsProps {
     saving: boolean;
     /** Clears splitflap.calibration so the service measures offsets again. */
     onForgetCalibration: () => void;
+    /** Reads config.json again, after an action that wrote it directly. */
+    onReload: () => void;
 }
 
 const CHIP_LIMIT = 24;
-const NO_ENDPOINT = 'No endpoint for this yet.';
+const CHARSET_NAME = /^[A-Za-z0-9_-]{1,32}$/;
+
+const MODULE_STATE: Record<ModuleState, { shape: StatusState; text: string }> = {
+    homed: { shape: 'nominal', text: 'Homed' },
+    rehomed: { shape: 'caution', text: 'Re-homed' },
+    gave_up: { shape: 'fault', text: 'Gave Up' },
+    unknown: { shape: 'unknown', text: 'Unknown' },
+};
+
+const TEST_TOAST: Record<DisplayTest['test'], string> = {
+    rehome: 'Re-homing every module',
+    cycle: 'Cycling every flap',
+    text: 'Text sent to the flaps',
+};
 
 function formatTimestamp(seconds: number): string | null {
     if (!Number.isFinite(seconds) || seconds <= 0) return null;
@@ -69,11 +100,42 @@ export default function SplitFlapSettings({
     onSave,
     saving,
     onForgetCalibration,
+    onReload,
 }: SplitFlapSettingsProps) {
     const [selectedSet, setSelectedSet] = useState(DEFAULT_CHARSET_NAME);
     const [bulkText, setBulkText] = useState('');
     const [confirmClear, setConfirmClear] = useState(false);
     const [confirmForget, setConfirmForget] = useState(false);
+    const [confirmCalibrate, setConfirmCalibrate] = useState(false);
+    const [askText, setAskText] = useState(false);
+    const [askCharset, setAskCharset] = useState(false);
+    const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+    // The action in flight, if any: one at a time, since they share the serial port.
+    const [running, setRunning] = useState<string | null>(null);
+    const { showToast } = useToast();
+    const { showError } = useErrorDialog();
+
+    const loadState = useCallback((signal: AbortSignal) => fetchSplitFlapState(signal), []);
+    const loadPorts = useCallback((signal: AbortSignal) => fetchSerialPorts(signal), []);
+    const loadHealth = useCallback((signal: AbortSignal) => fetchModuleHealth(signal), []);
+    const live = useApi(loadState).data;
+    const ports = useApi(loadPorts).data ?? [];
+    const health = useApi(loadHealth).data ?? [];
+
+    const run = async (key: string, action: () => Promise<void>, success: string, failure: string, after?: () => void) => {
+        setRunning(key);
+        try {
+            await action();
+            showToast(success);
+            after?.();
+        } catch (err) {
+            showError(errorReport(failure, err));
+        } finally {
+            setRunning(null);
+        }
+    };
+
+    const runTest = (test: DisplayTest) => void run(test.test, () => runDisplayTest(test), TEST_TOAST[test.test], 'Display test not run');
 
     const errors = validateSplitFlap(splitFlap);
     const warnings = splitFlapWarnings(splitFlap);
@@ -109,6 +171,12 @@ export default function SplitFlapSettings({
     const calibratedAt = formatTimestamp(splitFlap.calibration.calibratedAt);
     const page = SETTINGS_PAGES.splitflap;
     const rowCount = splitFlap.rows.length;
+    const defaultSet = splitFlap.charsets.find(set => set.name === DEFAULT_CHARSET_NAME);
+    // Adding and removing a set write config.json straight away and reload it,
+    // which would throw away edits not yet saved.
+    const unsavedReason = changes.length > 0 ? 'Save or discard the changes above first.' : null;
+    const showing = live?.showing ?? null;
+    const port = live?.port ?? (splitFlap.port.trim() || 'auto-detect');
 
     return (
         <div className="am-page">
@@ -141,26 +209,43 @@ export default function SplitFlapSettings({
             <Panel
                 title="On the Flaps Now"
                 icon={SquareSplitVertical}
-                meta={`${splitFlap.enabled ? 'Enabled' : 'Disabled'} · ${splitFlap.port.trim() || 'auto-detect'} · ${splitFlap.modules.length} modules`}
+                meta={[splitFlap.enabled ? 'Enabled' : 'Disabled', port, live?.firmware, `${splitFlap.modules.length} modules`]
+                    .filter(Boolean)
+                    .join(' · ')}
             >
-                {/* TODO: API call to fetch the split-flap's live state (what the flaps show, firmware version, resolved serial port, last write, connection) required. Until then this draws the configured shape. */}
-                {spans.length > 0 && (
-                    <div className="ax-flaps" aria-hidden="true">
-                        {spans.map((span, row) => (
-                            <div key={row} className="ax-flaps__row">
-                                {Array.from({ length: span.length }, (_, offset) => (
-                                    <span key={offset} className="ax-flaps__tile ax-flaps__tile--empty readout">
-                                        —
+                {showing ? (
+                    <div className="ax-flaps" aria-label="What the flaps show now">
+                        {showing.map((row, rowIndex) => (
+                            <div key={rowIndex} className="ax-flaps__row">
+                                {row.map((token, offset) => (
+                                    <span key={offset} className="ax-flaps__tile readout">
+                                        {flapLabel(token)}
                                     </span>
                                 ))}
                             </div>
                         ))}
                     </div>
+                ) : (
+                    spans.length > 0 && (
+                        <div className="ax-flaps" aria-hidden="true">
+                            {spans.map((span, row) => (
+                                <div key={row} className="ax-flaps__row">
+                                    {Array.from({ length: span.length }, (_, offset) => (
+                                        <span key={offset} className="ax-flaps__tile ax-flaps__tile--empty readout">
+                                            —
+                                        </span>
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
+                    )
                 )}
-                <Notice stub>
-                    The flaps the display is actually showing, its firmware version, the port it settled on and when it last wrote are
-                    not reported by the service yet. What is drawn above is the configured shape, not live hardware.
-                </Notice>
+                {!showing && (
+                    <Notice stub>
+                        The flaps the display is actually showing, its firmware version, the port it settled on and when it last wrote are
+                        not reported by the service yet. What is drawn above is the configured shape, not live hardware.
+                    </Notice>
+                )}
             </Panel>
 
             <Panel title="Hardware" icon={Cpu}>
@@ -168,32 +253,40 @@ export default function SplitFlapSettings({
                     <Switch label="Display enabled" checked={splitFlap.enabled} onChange={enabled => onChange(previous => ({ ...previous, enabled }))} />
                 </FieldRow>
                 <FieldRow label="Serial Port" help="Blank means auto-detect, which is the default." htmlFor="splitflap-port">
-                    {/* TODO: API call to fetch the serial ports the service can see required, so this can be a list rather than free text. */}
                     <TextField
                         id="splitflap-port"
                         width="md"
                         placeholder="Auto-detect"
+                        list={ports.length > 0 ? 'splitflap-ports' : undefined}
                         value={splitFlap.port}
                         onChange={event => {
-                            const port = event.target.value;
-                            onChange(previous => ({ ...previous, port }));
+                            const next = event.target.value;
+                            onChange(previous => ({ ...previous, port: next }));
                         }}
                     />
+                    {ports.length > 0 && (
+                        <datalist id="splitflap-ports">
+                            {ports.map(candidate => (
+                                <option key={candidate.device} value={candidate.device}>
+                                    {candidate.description ?? ''}
+                                </option>
+                            ))}
+                        </datalist>
+                    )}
                     <Hint>
-                        Typed rather than picked: the service has no endpoint that lists serial ports. A path like{' '}
-                        <span className="code">/dev/ttyUSB0</span> pins it; blank lets the service find the board.
+                        Suggests the ports the service can see. A path like <span className="code">/dev/ttyUSB0</span> pins it; blank lets
+                        the service find the board.
                     </Hint>
                 </FieldRow>
-                <FieldRow label="Test the Display" help="Would run immediately; nothing is saved.">
-                    {/* TODO: API call to run the display tests (re-home all, cycle every flap, show text) required; today they are splitflap.calibrate subcommands. */}
+                <FieldRow label="Test the Display" help="Runs immediately; nothing is saved.">
                     <div className="mb-3 flex flex-wrap gap-3">
-                        <Button icon={RefreshCw} disabled title={NO_ENDPOINT}>
+                        <Button icon={RefreshCw} busy={running === 'rehome'} disabled={running !== null} onClick={() => runTest({ test: 'rehome' })}>
                             Re-home All
                         </Button>
-                        <Button icon={Activity} disabled title={NO_ENDPOINT}>
+                        <Button icon={Activity} busy={running === 'cycle'} disabled={running !== null} onClick={() => runTest({ test: 'cycle' })}>
                             Cycle Every Flap
                         </Button>
-                        <Button icon={Terminal} disabled title={NO_ENDPOINT}>
+                        <Button icon={Terminal} busy={running === 'text'} disabled={running !== null} onClick={() => setAskText(true)}>
                             Show Text…
                         </Button>
                     </div>
@@ -360,19 +453,21 @@ export default function SplitFlapSettings({
                                     >
                                         {editing ? 'Editing' : 'Edit'}
                                     </Button>
-                                    {/* TODO: API call to delete a character set required; POST /api/config only sets keys the service already defines. */}
                                     <Button
                                         variant="ghost"
                                         size="sm"
                                         icon={Trash2}
                                         iconOnly
-                                        disabled
+                                        disabled={set.name === DEFAULT_CHARSET_NAME || (usage[set.name] ?? 0) > 0 || !!unsavedReason || running !== null}
                                         aria-label={`Remove ${set.name} set`}
                                         title={
                                             set.name === DEFAULT_CHARSET_NAME
                                                 ? 'The default set is required.'
-                                                : 'Removing a set needs an endpoint that can delete a config key.'
+                                                : (usage[set.name] ?? 0) > 0
+                                                  ? 'Flaps still use this set.'
+                                                  : (unsavedReason ?? 'Remove this set')
                                         }
+                                        onClick={() => setPendingDelete(set.name)}
                                     />
                                 </div>
                             );
@@ -382,15 +477,21 @@ export default function SplitFlapSettings({
                             <Hint key={name} tone="fault">{`${name}: ${message}`}</Hint>
                         ))}
 
-                        {/* TODO: API call to create a character set required; a set the service has never seen is dropped as ignored. */}
                         <div className="flex">
-                            <Button icon={Plus} disabled title="A set the service has never seen cannot be saved yet.">
+                            <Button
+                                icon={Plus}
+                                busy={running === 'charset'}
+                                disabled={!!unsavedReason || running !== null}
+                                title={unsavedReason ?? undefined}
+                                onClick={() => setAskCharset(true)}
+                            >
                                 Add Character Set
                             </Button>
                         </div>
                         <Notice stub>
-                            Sets can be edited but not added or removed. <span className="code">POST /api/config</span> only sets keys the
-                            service already defines, so a new set would look saved and do nothing.
+                            Adding and removing a set are written straight away through{' '}
+                            <span className="code">/api/splitflap/charsets</span>, so other edits have to be saved or discarded first. A new
+                            set starts as a copy of <span className="code">{DEFAULT_CHARSET_NAME}</span>.
                         </Notice>
                     </div>
                 </FieldRow>
@@ -470,7 +571,7 @@ export default function SplitFlapSettings({
 
                 {active && (
                     <FieldRow label="Fallback Flap" help={`Shown when text asks ${active.name} for something it does not carry.`}>
-                        {/* TODO: API call to save a per-set fallback flap required; splitflap.charsets.<name>.fallback is not a key the service defines. */}
+                        {/* TODO: config key for a per-set fallback flap required; splitflap.charsets.<name>.fallback is not a key the service defines. */}
                         <Select
                             mono={false}
                             disabled
@@ -497,7 +598,7 @@ export default function SplitFlapSettings({
                 icon={MoonStar}
                 description="The modules are audible from the next room. Inside the window the service would keep tracking and the dashboard would keep updating — only the flaps hold still."
             >
-                {/* TODO: API call to save quiet hours required: six new splitflap.quiet_hours.* config keys, and a hardware cycle that honours the window. */}
+                {/* TODO: config keys for quiet hours required: six new splitflap.quiet_hours.* keys, and a hardware cycle that honours the window. */}
                 <Notice stub>
                     Quiet hours need six new <span className="code">splitflap.quiet_hours.*</span> config keys and a hardware cycle that
                     honours the window. The service has neither, and saving them now would be dropped as ignored.
@@ -540,8 +641,21 @@ export default function SplitFlapSettings({
                     </div>
                 </FieldRow>
                 <FieldRow label="Module Health" help="Which modules homed, re-homed or gave up.">
-                    {/* TODO: API call to fetch per-module split-flap health (homed, re-homed, gave up) required. */}
-                    <Notice stub>The driver knows which modules re-homed and which gave up, but no endpoint returns it.</Notice>
+                    {health.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                            {health.map(module => (
+                                <Tag
+                                    key={module.index}
+                                    shape={MODULE_STATE[module.state].shape}
+                                    title={`Channel ${module.channel}${module.rehome_count ? `, re-homed ${module.rehome_count} times` : ''}`}
+                                >
+                                    {`Flap ${module.index + 1} · ${MODULE_STATE[module.state].text}`}
+                                </Tag>
+                            ))}
+                        </div>
+                    ) : (
+                        <Notice stub>The driver knows which modules re-homed and which gave up, but the service does not report it yet.</Notice>
+                    )}
                 </FieldRow>
             </Panel>
 
@@ -557,11 +671,11 @@ export default function SplitFlapSettings({
                             )}
                         </span>
                         <span className="flex gap-3">
-                            {/* TODO: API call to re-run split-flap calibration required; it runs with the service stopped and holding no serial port. */}
                             <Button
                                 variant="danger"
-                                disabled
-                                title="Calibration has to run with the service stopped; there is no endpoint for it yet."
+                                busy={running === 'calibrate'}
+                                disabled={running !== null}
+                                onClick={() => setConfirmCalibrate(true)}
                             >
                                 Re-run Calibration
                             </Button>
@@ -604,6 +718,75 @@ export default function SplitFlapSettings({
                     if (active) onChange(previous => setCharsetFlaps(previous, active.name, []));
                 }}
                 onCancel={() => setConfirmClear(false)}
+            />
+
+            <PromptDialog
+                open={askText}
+                title="Show text on the flaps?"
+                description="Lays the text out across the flaps once, from the leftmost of the top row. The next aircraft or idle page replaces it."
+                label="Text"
+                placeholder="HELLO {ACA}"
+                confirmLabel="Show Text"
+                onConfirm={text => {
+                    setAskText(false);
+                    runTest({ test: 'text', text });
+                }}
+                onCancel={() => setAskText(false)}
+            />
+
+            <PromptDialog
+                open={askCharset}
+                title="Add a character set?"
+                description={`Starts as a copy of ${DEFAULT_CHARSET_NAME}, written straight to the service config. Edit its flaps afterwards.`}
+                label="Name"
+                placeholder="logos"
+                confirmLabel="Add Set"
+                validate={name =>
+                    !CHARSET_NAME.test(name)
+                        ? 'Letters, digits, - and _ only, up to 32.'
+                        : names.includes(name)
+                          ? 'A set with this name already exists.'
+                          : null
+                }
+                onConfirm={name => {
+                    setAskCharset(false);
+                    void run('charset', () => createCharset(name, defaultSet?.flaps ?? []), 'Character set added', 'Character set not added', () => {
+                        setSelectedSet(name);
+                        onReload();
+                    });
+                }}
+                onCancel={() => setAskCharset(false)}
+            />
+
+            <ConfirmDialog
+                open={pendingDelete !== null}
+                destructive
+                title={`Remove the ${pendingDelete ?? ''} set?`}
+                description="It is deleted from the service config straight away. No flap uses it, so the display does not change."
+                confirmLabel="Remove Set"
+                onConfirm={() => {
+                    const name = pendingDelete;
+                    setPendingDelete(null);
+                    if (!name) return;
+                    void run('charset', () => deleteCharset(name), 'Character set removed', 'Character set not removed', () => {
+                        setSelectedSet(DEFAULT_CHARSET_NAME);
+                        onReload();
+                    });
+                }}
+                onCancel={() => setPendingDelete(null)}
+            />
+
+            <ConfirmDialog
+                open={confirmCalibrate}
+                destructive
+                title="Re-run calibration?"
+                description="The display stops while every module goes through a full homing pass and its offset is measured again. Tracking carries on; the flaps come back when it finishes."
+                confirmLabel="Re-run Calibration"
+                onConfirm={() => {
+                    setConfirmCalibrate(false);
+                    void run('calibrate', runCalibration, 'Calibration started', 'Calibration not started');
+                }}
+                onCancel={() => setConfirmCalibrate(false)}
             />
 
             <ConfirmDialog

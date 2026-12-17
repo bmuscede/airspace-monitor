@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AppShell } from './components/shell/AppShell';
 import ConfigGate from './components/settings/ConfigGate';
 import DashboardView from './views/dashboard/DashboardView';
@@ -13,14 +13,9 @@ import SplitFlapSettings from './views/settings/SplitFlapSettings';
 import NetworkSettings from './views/settings/NetworkSettings';
 import SystemSettings from './views/settings/SystemSettings';
 import { SETTINGS_PAGES } from './views/settings/pages';
-import {
-    fetchHistoryContactCount,
-    pullLatestCode,
-    restartService,
-    setDisplayMode,
-    shutdownService,
-    startAircraftDbUpdate,
-} from './api/service';
+import { fetchHistoryContactCount } from './api/history';
+import { setDisplayMode } from './api/live';
+import { pullLatestCode, restartService, shutdownService } from './api/system';
 import { changedConfigKeys } from './lib/config';
 import { errorReport, useErrorDialog } from './lib/errorDialog';
 import type { View } from './lib/navigation';
@@ -28,15 +23,13 @@ import { useTheme } from './lib/preferences';
 import { SPLITFLAP_PATHS, splitFlapChanges } from './lib/splitflap';
 import { RECEIVER_STATUS, SERVICE_STATUS } from './lib/status';
 import { useToast } from './lib/toast';
+import { useAircraftDbUpdate } from './lib/useAircraftDbUpdate';
 import { useApi } from './lib/useApi';
 import { useLiveData } from './lib/useLiveData';
 import { useRoute } from './lib/useRoute';
 import { useSettings } from './lib/useSettings';
 import { useWifi } from './lib/useWifi';
-import type { AircraftDbStatus, GitStatus, SystemStatus } from './types';
-
-/** How long the aircraft-DB row says "Updating" after the download starts (see handleCsvUpdate). */
-const CSV_UPDATE_HOLD_MS = 5000;
+import type { GitStatus, SystemStatus } from './types';
 
 export default function App() {
     const [view, navigate] = useRoute();
@@ -48,11 +41,11 @@ export default function App() {
     const settings = useSettings();
     const live = useLiveData();
     const wifi = useWifi();
+    const aircraftDb = useAircraftDbUpdate();
 
     // Shared between the scope and the list, and kept across pages.
     const [selectedHex, setSelectedHex] = useState<string | null>(null);
     const [git, setGit] = useState<GitStatus>('idle');
-    const [aircraftDb, setAircraftDb] = useState<AircraftDbStatus>('current');
     const [switchingMode, setSwitchingMode] = useState(false);
 
     // Ambient information rather than an action: a failure leaves "—" in place.
@@ -60,13 +53,7 @@ export default function App() {
     const contactCount = useApi(loadContactCount);
     const historyContactCount = contactCount.data ?? null;
 
-    const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-    useEffect(() => {
-        const pending = timers.current;
-        return () => pending.forEach(clearTimeout);
-    }, []);
-
-    const systemStatus: SystemStatus = { service: live.service, receiver: live.receiver, git, aircraftDb };
+    const systemStatus: SystemStatus = { service: live.service, receiver: live.receiver, git, aircraftDb: aircraftDb.status };
 
     const handleGitPull = async () => {
         setGit('pulling');
@@ -77,19 +64,6 @@ export default function App() {
         } catch (err) {
             setGit('failed');
             showError(errorReport('Codebase not updated', err));
-        }
-    };
-
-    const handleCsvUpdate = async () => {
-        setAircraftDb('updating');
-        try {
-            const alreadyRunning = await startAircraftDbUpdate();
-            showToast(alreadyRunning ? 'Aircraft DB update already running' : 'Aircraft DB update started', alreadyRunning ? 'info' : 'success');
-            // TODO: API call to fetch aircraft database update progress and completion required; until then the row clears on a timer.
-            timers.current.push(setTimeout(() => setAircraftDb('current'), CSV_UPDATE_HOLD_MS));
-        } catch (err) {
-            setAircraftDb('failed');
-            showError(errorReport('Aircraft DB not updated', err));
         }
     };
 
@@ -214,6 +188,7 @@ export default function App() {
                     onSave={settings.saveSplitFlap}
                     saving={settings.savingSplitFlap}
                     onForgetCalibration={handleForgetCalibration}
+                    onReload={settings.reload}
                 />
             ),
         'settings.network': () => (
@@ -234,7 +209,8 @@ export default function App() {
                 onSetDisplayMode={mode => void handleDisplayMode(mode)}
                 switchingMode={switchingMode}
                 onGitPull={() => void handleGitPull()}
-                onCsvUpdate={() => void handleCsvUpdate()}
+                onCsvUpdate={() => void aircraftDb.start()}
+                aircraftDbProgress={aircraftDb.progress}
                 onRestart={() => void handleRestart()}
                 onShutdown={() => void handleShutdown()}
                 historyContactCount={historyContactCount}

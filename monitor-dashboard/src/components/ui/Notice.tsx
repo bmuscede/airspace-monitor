@@ -16,8 +16,9 @@ const NOTICE_ICON: Record<NoticeTone | 'stub', LucideIcon> = {
 interface NoticeProps {
     tone?: NoticeTone;
     /**
-     * Marks a control with nothing behind it yet. Every stub sits beside a
-     * disabled control, so the page never offers an action that silently does nothing.
+     * Marks something the service does not do yet. A control beside a stub is
+     * either disabled or answers with the service's "not yet" error, so the
+     * page never offers an action that silently does nothing.
      */
     stub?: boolean;
     title?: string;
@@ -33,7 +34,7 @@ export function Notice({ tone = 'info', stub = false, title, icon, children }: N
                 <Icon icon={icon ?? NOTICE_ICON[stub ? 'stub' : resolved]} />
             </span>
             <div className="am-notice__text">
-                {(title || stub) && <span className="am-notice__title label">{title ?? 'Not Wired Up Yet'}</span>}
+                {(title || stub) && <span className="am-notice__title label">{title ?? 'Not in the Service Yet'}</span>}
                 <div className="am-notice__body body-compact">{children}</div>
             </div>
         </div>

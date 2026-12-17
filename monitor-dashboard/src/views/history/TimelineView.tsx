@@ -4,7 +4,7 @@ import { fetchDayContacts, fetchHistoryDays } from '../../api/history';
 import type { HistoryContact } from '../../api/types';
 import { FlightTicket } from '../../components/flight/FlightTicket';
 import { visitTicket } from '../../components/flight/ticketContent';
-import { DataState, SampleDataTag } from '../../components/history/DataState';
+import { DataState } from '../../components/history/DataState';
 import { DayStrip } from '../../components/history/DayStrip';
 import { EmptyState, PageHeader, Panel, SegmentedControl } from '../../components/ui';
 import { formatClock, formatDayLong, formatWhen, isoDate, midnightOfDate } from '../../lib/format';
@@ -118,7 +118,6 @@ export default function TimelineView() {
     return (
         <>
             <PageHeader breadcrumb={['History', 'Timeline']} title="Timeline">
-                <SampleDataTag />
                 <SegmentedControl
                     label="Window"
                     size="sm"

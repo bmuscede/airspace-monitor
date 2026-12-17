@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { isAbortError } from './api';
+import { isAbortError } from '../api/client';
 
 export type Loader<T> = (signal: AbortSignal) => Promise<T>;
 

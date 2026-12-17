@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from controller.routes.deps import not_implemented
 from utils.logs import GetLogger, GetLiveLogPath
 
 router = APIRouter(prefix="/api", tags=["logs"])
@@ -53,3 +54,9 @@ def get_logs():
     except Exception as e:
         logger.error(f"Error reading logs: {e}")
         return []
+
+@router.get("/logs/file")
+def get_log_file():
+    """The whole live log file as text/plain, for download."""
+    # TODO: implement.
+    raise not_implemented("serve the log file")

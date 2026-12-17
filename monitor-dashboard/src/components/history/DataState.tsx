@@ -1,7 +1,6 @@
 import { RefreshCw } from 'lucide-react';
-import { HISTORY_IS_SAMPLE } from '../../api/history';
-import { describeError } from '../../lib/api';
-import { Button, Notice, StatusIndicator, Tag } from '../ui';
+import { describeError } from '../../api/client';
+import { Button, Notice, StatusIndicator } from '../ui';
 
 interface DataStateProps {
     /** Set when the last request failed and there is nothing older to show. */
@@ -37,12 +36,3 @@ export function DataState({ error, onRetry, what }: DataStateProps) {
     );
 }
 
-/** Marks a page whose figures come from the dummy handler rather than the receiver. */
-export function SampleDataTag() {
-    if (!HISTORY_IS_SAMPLE) return null;
-    return (
-        <Tag tone="caution" shape="caution" title="The service has no endpoint for these figures yet, so this page shows generated sample data.">
-            Sample Data
-        </Tag>
-    );
-}

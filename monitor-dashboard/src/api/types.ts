@@ -1,11 +1,13 @@
 /**
- * Wire shapes for the endpoints the redesign needs that the service does not
- * serve yet. Each one is the contract a future backend task implements: field
- * names follow the existing history endpoints (snake_case, epoch seconds,
- * null for unknown), and every time is the receiver's local time.
+ * Wire shapes for the service's typed endpoints. Each section mirrors a module
+ * in monitor-service/controller/schemas/, which is the service's copy of the
+ * same contract: change the two together. Field names are snake_case, times
+ * are epoch seconds, dates are the receiver's local YYYY-MM-DD, and null means
+ * "not known" rather than zero.
  */
 
 // ------------------------------------------------------------- Reference
+// controller/schemas/reference.py
 
 export interface AirlineInfo {
     /** Display name, in the airline's own casing: "Air Canada", not "AIR CANADA". */
@@ -30,6 +32,7 @@ export interface ReferenceData {
 }
 
 // --------------------------------------------------------------- History
+// controller/schemas/history.py
 
 /** The periods the History and Aircraft pages offer. */
 export type HistoryRange = 'today' | '7d' | '30d' | '90d';
@@ -40,11 +43,7 @@ export type HistoryRange = 'today' | '7d' | '30d' | '90d';
  */
 export type VisitKind = 'arrival' | 'departure' | 'overflight' | 'local';
 
-/**
- * One visit: an aircraft from first heard to last. This is the existing
- * /api/history/contacts row plus `operator` and `kind`, which the service
- * does not work out yet.
- */
+/** One visit: an aircraft from first heard to last, with its operator and kind. */
 export interface HistoryContact {
     id: number;
     hex: string;
@@ -178,6 +177,7 @@ export interface AircraftVisits {
 }
 
 // -------------------------------------------------------------- Aircraft
+// controller/schemas/history.py (the Aircraft page's half)
 
 export interface OperatorStats {
     /** null for private and training flights. */
@@ -217,3 +217,93 @@ export interface RareType {
     last_destination: string | null;
     last_altitude: number | null;
 }
+
+// ---------------------------------------------------------------- System
+// controller/schemas/system.py
+
+export interface CodeVersion {
+    /** Abbreviated commit hash. */
+    commit: string;
+    branch: string | null;
+    committed_at: number | null;
+}
+
+export interface AircraftDbInfo {
+    rows: number;
+    /** When the CSV in use was downloaded. */
+    updated_at: number | null;
+}
+
+/** The build and housekeeping figures on Settings > System. */
+export interface SystemInfo {
+    version: CodeVersion | null;
+    /** When this run of the service started. */
+    started_at: number | null;
+    aircraft_db: AircraftDbInfo | null;
+    live_log_bytes: number | null;
+    history_db_bytes: number | null;
+}
+
+/** Where the download POST /api/update-db started is. */
+export interface AircraftDbUpdate {
+    updating: boolean;
+    /** 0 to 1 while downloading, when the size is known. */
+    progress: number | null;
+    started_at: number | null;
+    finished_at: number | null;
+    /** Why the last update failed, if it did. */
+    error: string | null;
+}
+
+// --------------------------------------------------------------- Network
+// controller/schemas/network.py
+
+/** What the Pi is connected to right now. */
+export interface NetworkLink {
+    interface: string;
+    /** The associated network, or null when not associated. */
+    ssid: string | null;
+    signal_dbm: number | null;
+    ip_address: string | null;
+    hostname: string | null;
+    connected_since: number | null;
+}
+
+/** A network the last scan heard. */
+export interface VisibleNetwork {
+    ssid: string;
+    signal_dbm: number | null;
+}
+
+// ------------------------------------------------------------ Split-Flap
+// controller/schemas/splitflap.py
+
+/** What the display is doing now, as opposed to how it is configured. */
+export interface SplitFlapState {
+    /** null until the service has tried to open the port. */
+    connected: boolean | null;
+    /** The port the service settled on, auto-detected or configured. */
+    port: string | null;
+    firmware: string | null;
+    last_write_at: number | null;
+    /** The flap tokens showing, row by row, or null when unknown. */
+    showing: string[][] | null;
+}
+
+export interface SerialPort {
+    device: string;
+    description: string | null;
+}
+
+export type ModuleState = 'homed' | 'rehomed' | 'gave_up' | 'unknown';
+
+export interface ModuleHealth {
+    /** Position in flap order: 0 is the leftmost of the top row. */
+    index: number;
+    channel: number;
+    state: ModuleState;
+    rehome_count: number;
+    last_rehome_at: number | null;
+}
+
+export type DisplayTest = { test: 'rehome' } | { test: 'cycle' } | { test: 'text'; text: string };

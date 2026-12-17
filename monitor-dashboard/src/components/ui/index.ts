@@ -6,7 +6,7 @@
  */
 export { Button } from './Button';
 export type { ButtonVariant } from './Button';
-export { ConfirmDialog, ErrorDialog } from './Dialogs';
+export { ConfirmDialog, ErrorDialog, PromptDialog } from './Dialogs';
 export { EmptyState } from './EmptyState';
 export { FieldRow } from './FieldRow';
 export { Icon } from './Icon';
