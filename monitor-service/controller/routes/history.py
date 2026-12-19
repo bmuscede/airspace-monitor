@@ -79,57 +79,52 @@ def get_aircraft_visits(
     return controller.GetAircraftVisits(hex, limit)
 
 
-# --- Overview ---------------------------------------------------------------
+# --- Overview ---
 
 @router.get("/summary")
-def get_history_summary(range: HistoryRange = Query("today")) -> HistorySummary:
+def get_history_summary(controller: ControllerDep, range: HistoryRange = Query("today")) -> HistorySummary:
     """Headline counts, the comparison with the span before, sparklines, busiest hour, typical visit and records."""
-    # TODO: implement (empty until then).
-    return HistorySummary.empty(range)
+    return controller.GetHistorySummary(range)
 
 @router.get("/series")
-def get_history_series(range: HistoryRange = Query("today")) -> HistorySeries:
-    """Contacts per hour (today) or per day, with outages and the average."""
-    # TODO: implement (empty until then).
-    return HistorySeries.empty(range)
+def get_history_series(controller: ControllerDep, range: HistoryRange = Query("today")) -> HistorySeries:
+    """Contacts per hour (today) or per day, with the average."""
+    return controller.GetHistorySeries(range)
 
 @router.get("/breakdown")
-def get_history_breakdown(range: HistoryRange = Query("today")) -> HistoryBreakdown:
+def get_history_breakdown(controller: ControllerDep, range: HistoryRange = Query("today")) -> HistoryBreakdown:
     """Top operators and aircraft types, closeness bands and busiest routes."""
-    # TODO: implement (empty until then).
-    return HistoryBreakdown(range=range)
+    return controller.GetHistoryBreakdown(range)
 
 @router.get("/heatmap")
-def get_history_heatmap(days: int = Query(28, ge=7, le=90)) -> HistoryHeatmap:
+def get_history_heatmap(controller: ControllerDep, days: int = Query(28, ge=7, le=90)) -> HistoryHeatmap:
     """Average contacts for each weekday and hour over the last `days` full days."""
-    # TODO: implement (empty until then).
-    return HistoryHeatmap.empty(days)
+    return controller.GetHistoryHeatmap(days)
 
 
 # --- Aircraft page ----------------------------------------------------------
 
 @router.get("/operators")
-def get_operators(range: HistoryRange = Query("30d")) -> OperatorsReport:
+def get_operators(controller: ControllerDep, range: HistoryRange = Query("30d")) -> OperatorsReport:
     """Every operator seen in the period: visits, aircraft, type mix and most-seen airframe."""
-    # TODO: implement (empty until then).
-    return OperatorsReport(range=range)
+    return controller.GetOperators(range)
 
 @router.get("/regulars")
 def get_regulars(
+    controller: ControllerDep,
     days: int = Query(90, ge=1, le=365),
     per_operator: int = Query(3, ge=1, le=50),
     limit: int = Query(10, ge=1, le=100),
 ) -> List[RegularAircraft]:
-    """The airframes seen most often, at most `per_operator` from any one operator."""
-    # TODO: implement (empty until then).
-    return []
+    """The airframes seen most often (twice at least), at most `per_operator` from any one operator."""
+    return controller.GetRegulars(days, per_operator, limit)
 
 @router.get("/rare")
 def get_rare_types(
+    controller: ControllerDep,
     days: int = Query(90, ge=1, le=365),
     max_visits: int = Query(100, ge=1),
     limit: int = Query(4, ge=1, le=50),
 ) -> List[RareType]:
     """Aircraft types seen fewer than `max_visits` times in the period, rarest first."""
-    # TODO: implement (empty until then).
-    return []
+    return controller.GetRareTypes(days, max_visits, limit)

@@ -35,4 +35,3 @@ export function DataState({ error, onRetry, what }: DataStateProps) {
         </div>
     );
 }
-

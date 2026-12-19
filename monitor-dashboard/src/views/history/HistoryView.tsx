@@ -151,7 +151,7 @@ function Kpis({ summary, period }: { summary: HistorySummary; period: Period }) 
             />
             <KpiTile
                 label="Typical Visit"
-                value={summary.median_visit_minutes === null ? '—' : String(summary.median_visit_minutes)}
+                value={summary.median_visit_minutes === null ? '—' : String(Math.round(summary.median_visit_minutes))}
                 unit="min"
                 note="Half of all visits are shorter"
             />

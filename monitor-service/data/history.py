@@ -695,6 +695,31 @@ class HistoryStore:
         rows.sort(key=lambda row: (row["first_seen"], row["id"]), reverse=True)
         return {"hex": hex_code, "total": total, "visits": rows[:limit]}
 
+    def Query(self, live: Iterable[Contact] = (), home: FrozenSet[str] = frozenset()) -> sqlite3.Connection:
+        """
+        This thread's reader with a `visits` view: every stored contact plus the
+        open ones that have no row yet, each with its kind. What the Overview
+        and Aircraft reports read (data/history_reports.py), so "today" counts
+        the aircraft overhead now, as the day strip does.
+
+        The open contacts go into a TEMP table held in memory on this
+        connection only, so concurrent requests on other threads never see
+        each other's.
+        """
+        connection = self._kinds(home)
+        connection.execute("PRAGMA temp_store=MEMORY")
+        connection.execute(_OPEN_CONTACTS_TABLE)
+        connection.execute(_VISITS_VIEW)
+        connection.execute("DELETE FROM temp.open_contacts")
+        connection.executemany(
+            f"INSERT INTO temp.open_contacts ({_VISIT_COLUMNS}) VALUES ({', '.join(['?'] * 16)})",
+            [_live_values(contact) for contact in self._unwritten(list(live))],
+        )
+        # The inserts opened a transaction; holding it would pin this reader
+        # to the snapshot it started on.
+        connection.commit()
+        return connection
+
     def _unwritten(self, contacts: List[Contact]) -> List[Contact]:
         """The open contacts with no row yet (the backstop flush writes the rest)."""
         if not contacts:
@@ -814,6 +839,41 @@ _CONTACT_FIELDS = """
     first_seen, last_seen, closest_nm, closest_bearing, min_altitude, max_altitude,
     max_speed, closed, visit_kind(origin, destination, operator, max_altitude) AS kind
 """
+
+
+# The columns of the `visits` view, before kind.
+_VISIT_COLUMNS = (
+    "id, hex, flight, operator, registration, aircraft_type, origin, destination, first_seen, last_seen, "
+    "closest_nm, closest_bearing, min_altitude, max_altitude, max_speed, closed"
+)
+
+_OPEN_CONTACTS_TABLE = """
+CREATE TEMP TABLE IF NOT EXISTS open_contacts (
+    id INTEGER, hex TEXT, flight TEXT, operator TEXT, registration TEXT, aircraft_type TEXT,
+    origin TEXT, destination TEXT, first_seen REAL, last_seen REAL, closest_nm REAL,
+    closest_bearing REAL, min_altitude INTEGER, max_altitude INTEGER, max_speed INTEGER, closed INTEGER
+)
+"""
+
+_VISITS_VIEW = f"""
+CREATE TEMP VIEW IF NOT EXISTS visits AS
+SELECT *, visit_kind(origin, destination, operator, max_altitude) AS kind FROM (
+    SELECT {_VISIT_COLUMNS} FROM main.contacts
+    UNION ALL
+    SELECT {_VISIT_COLUMNS} FROM temp.open_contacts
+)
+"""
+
+
+def _live_values(contact: Contact) -> Tuple:
+    """An open contact as a row of _VISIT_COLUMNS."""
+    flight = _nullable(contact.flight)
+    return (
+        live_contact_id(contact.hex, contact.first_seen), contact.hex, flight, operator_from_callsign(flight),
+        _nullable(contact.registration), _nullable(contact.aircraft_type), _nullable(contact.origin),
+        _nullable(contact.destination), contact.first_seen, contact.last_seen, contact.closest_nm,
+        contact.closest_bearing, contact.min_altitude, contact.max_altitude, contact.max_speed, 0,
+    )
 
 
 def _row_dict(row: sqlite3.Row) -> Dict[str, Any]:

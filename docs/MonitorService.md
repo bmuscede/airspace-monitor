@@ -248,6 +248,36 @@ that is known, the ICAO code without its leading C or K):
 Stored rows get the same function as a SQLite function, registered for each
 query, so the Logbook and the Overview's totals cannot disagree.
 
+#### Overview and Aircraft reports
+
+`data/history_reports.py` (`HistoryReports`) backs `/api/history/summary`,
+`/series`, `/breakdown`, `/heatmap`, `/operators`, `/regulars` and `/rare`. Each
+is a few SQL aggregates over `HistoryStore.Query()`'s `visits` view: the
+stored contacts plus the ones in range now, which go into a TEMP table held in
+memory on the request's own connection, so "today" agrees with the day strip.
+A period is whole local days ending now (`7d` is today so far and the six days
+before). The comparison figure is the same span just before (for today,
+last week's same weekday up to the same time), or null when that span reaches
+past `history.retention_days`. Regulars need two visits at least, and no more
+than `per_operator` come from one operator.
+
+On 90 days of sample traffic (about 15,000 contacts) the slowest report, the
+90-day summary, takes about 75 ms on a desktop machine.
+
+#### Sample traffic
+
+`tools/seed_history.py` fills a database with realistic traffic for working on
+the History and Aircraft pages without a receiver. The receiver sits beside
+Ottawa, so set `radar.home_airport` to `CYOW` to see arrivals and departures.
+It adds names for the airlines, airports and types it uses. Each day is
+generated from its date, so reseeding gives the same traffic, and it refuses a
+database that already holds contacts unless given `--force`:
+
+```bash
+cd monitor-service
+python -m tools.seed_history --db ../data/history.db --days 90
+```
+
 #### Retention
 
 Once per day, contacts older than `history.retention_days` (default 90) are
@@ -717,6 +747,8 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
+`tests/test_history_reports.py` checks each aggregate exactly on a handful of
+visits, then checks on 90 seeded days that every page agrees on the count.
 `tests/test_history_days.py` covers visit kinds, home airport codes, the day
 strip (empty days, rolled-up days, open visits counted once) and the day and
 airframe queries with visits still in range. `tests/test_reference.py` covers

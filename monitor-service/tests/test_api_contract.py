@@ -18,15 +18,6 @@ def client():
 
 
 EMPTY_READS = [
-    ("/api/history/breakdown?range=7d", {
-        "range": "7d", "contact_count": 0, "operators": [], "operator_count": 0,
-        "types": [], "type_count": 0, "closeness": [], "routes": [],
-    }),
-    ("/api/history/series?range=today", {"range": "today", "unit": "hour", "points": [], "average": 0.0}),
-    ("/api/history/series?range=90d", {"range": "90d", "unit": "day", "points": [], "average": 0.0}),
-    ("/api/history/operators?range=30d", {"range": "30d", "visit_count": 0, "operators": []}),
-    ("/api/history/regulars", []),
-    ("/api/history/rare", []),
     ("/api/network/link", {
         "interface": "wlan0", "ssid": None, "signal_dbm": None, "ip_address": None,
         "hostname": None, "connected_since": None,
@@ -48,23 +39,6 @@ def test_unbuilt_reads_answer_an_empty_value(client, path, expected):
     response = client.get(path)
     assert response.status_code == 200
     assert response.json() == expected
-
-
-def test_empty_summary_is_complete_and_says_its_range(client):
-    body = client.get("/api/history/summary", params={"range": "30d"}).json()
-    assert body["range"] == "30d"
-    assert body["contact_count"] == 0
-    assert body["previous_contact_count"] is None
-    assert body["contact_series"] == []
-    assert body["records"] == {"closest": None, "highest": None, "fastest": None, "longest": None, "most_visits": None}
-    assert body["since"] <= body["until"]
-
-
-def test_empty_heatmap_is_a_full_grid_of_zeros(client):
-    body = client.get("/api/history/heatmap", params={"days": 28}).json()
-    assert body["days"] == 28
-    assert len(body["averages"]) == 7
-    assert all(row == [0.0] * 24 for row in body["averages"])
 
 
 UNBUILT_ACTIONS = [

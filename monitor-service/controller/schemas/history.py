@@ -5,7 +5,6 @@ Mirrors the History and Aircraft sections of monitor-dashboard/src/api/types.ts.
 Times are epoch seconds, dates are the receiver's local YYYY-MM-DD, and null
 means "not known" rather than zero.
 """
-import time
 from typing import List, Literal, Optional, Tuple
 
 from pydantic import BaseModel
@@ -90,15 +89,11 @@ class HistorySummary(BaseModel):
     aircraft_series: Optional[List[int]] = None
     busiest_hour: Optional[int] = None
     busiest_hour_count: int = 0
+    # The median visit, in whole minutes.
     median_visit_minutes: Optional[float] = None
     # Share of contacts that were overflights, 0 to 1.
     overflight_share: float = 0.0
     records: HistoryRecords = HistoryRecords()
-
-    @classmethod
-    def empty(cls, range: HistoryRange) -> "HistorySummary":
-        now = time.time()
-        return cls(range=range, since=now, until=now)
 
 
 class HistorySeriesPoint(BaseModel):
@@ -116,10 +111,6 @@ class HistorySeries(BaseModel):
     points: List[HistorySeriesPoint] = []
     # An average over comparable full buckets, for the reference line.
     average: float = 0.0
-
-    @classmethod
-    def empty(cls, range: HistoryRange) -> "HistorySeries":
-        return cls(range=range, unit="hour" if range == "today" else "day")
 
 
 class RankedCount(BaseModel):
@@ -158,10 +149,6 @@ class HistoryHeatmap(BaseModel):
     days: int
     # [weekday, 0 = Sunday][hour 0-23].
     averages: List[List[float]]
-
-    @classmethod
-    def empty(cls, days: int) -> "HistoryHeatmap":
-        return cls(days=days, averages=[[0.0] * 24 for _ in range(7)])
 
 
 class TypeVisits(BaseModel):

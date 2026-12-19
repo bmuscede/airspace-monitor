@@ -17,6 +17,7 @@ from controller.tracker import ContactTracker, DEFAULT_DISPLAY_HOLD_SECONDS
 from data.aircraft_database import AircraftDatabase, DEFAULT_DB_URL
 from data.flightaware import FlightAwareClient, LookupStatus, ReferenceLookup
 from data.history import HistoryStore
+from data.history_reports import HistoryReports
 from data.reference import ReferenceStore
 from data.visits import home_codes
 from data.openweathermap import OpenweathermapClient
@@ -94,6 +95,7 @@ class Controller:
             contacts_provider=lambda: self.tracker.contacts,
         )
         self.tracker.subscribe(self.history.handle_event)
+        self.historyReports = HistoryReports(self.history)
 
         # Names behind the codes, kept in the same database. Opened after
         # HistoryStore, which sets aside a database from another schema version.
@@ -474,6 +476,31 @@ class Controller:
     def GetAircraftVisits(self, hex_code: str, limit: int) -> dict:
         """One airframe's visits, newest first, with the total held."""
         return self.history.GetAircraftVisits(hex_code, limit, live=self.tracker.contacts, home=self.HomeCodes())
+
+    def _report(self, name: str, *args, **kwargs):
+        """One of HistoryReports' aggregates, with the open contacts and home airport filled in."""
+        return getattr(self.historyReports, name)(*args, live=self.tracker.contacts, home=self.HomeCodes(), **kwargs)
+
+    def GetHistorySummary(self, range_key: str) -> dict:
+        return self._report("Summary", range_key)
+
+    def GetHistorySeries(self, range_key: str) -> dict:
+        return self._report("Series", range_key)
+
+    def GetHistoryBreakdown(self, range_key: str) -> dict:
+        return self._report("Breakdown", range_key, max_range_nm=self.configManager.Get("radar.max_range_nm", 50))
+
+    def GetHistoryHeatmap(self, days: int) -> dict:
+        return self._report("Heatmap", days)
+
+    def GetOperators(self, range_key: str) -> dict:
+        return self._report("Operators", range_key)
+
+    def GetRegulars(self, days: int, per_operator: int, limit: int) -> list:
+        return self._report("Regulars", days, per_operator, limit)
+
+    def GetRareTypes(self, days: int, max_visits: int, limit: int) -> list:
+        return self._report("RareTypes", days, max_visits, limit)
 
     def GetHistoryStats(self, range_key: str = "today") -> dict:
         """Aggregate history stats for a time range, computed in SQL."""
