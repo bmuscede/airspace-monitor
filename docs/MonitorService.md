@@ -521,6 +521,20 @@ Airline logos are served from `data/logos/{ICAO}.png` by
 `GET /api/airlines/{icao}/logo`, and the reference data gives each airline a
 `logo_url` only when its file exists.
 
+### map_tiles.py (The map under the radar)
+
+`GET /api/map/tiles/{z}/{x}/{y}.png` serves the dashboard's map from
+`data/map-tiles/`. A tile not there yet is fetched from `map.tile_url`
+(OpenStreetMap by default) with a User-Agent that names the app, as the tile
+usage policy asks, then kept. A kept tile is used as it is for 30 days and then
+fetched again. If that refresh fails (the Pi is offline, the server is
+struggling, a captive portal answers with HTML), the old tile is served
+instead. A tile off the map is a 404 without asking. No tile at all is a 502,
+and the dashboard leaves that square blank. A receiver's map is a few dozen
+tiles, but the cache is capped at 4,000 all the same: past that, the oldest
+tenth is dropped. Writes go through a temporary file and a rename, so a power
+cut cannot leave half a tile.
+
 ### logs.py (Two handlers, split by level and destination)
 
 The database write policy is carefully frugal, so the logger has to be too — the
@@ -665,6 +679,7 @@ so re-running the installer never overwrites a configured appliance.
 | `display.telemetry_refresh_seconds` | 300 | How often altitude, heading and speed are redrawn for the aircraft already shown; 0 never redraws for them alone |
 | `flightaware.url` / `flightaware.api_key` | `""` | AeroAPI base URL and key. Without a key no lookup is made and routes stay blank |
 | `flightaware.cache_ttl` | 3600 | Seconds a route answer is reused |
+| `map.tile_url` | OpenStreetMap | Where the dashboard's map tiles are fetched from, once each; `{z}`, `{x}` and `{y}` are filled in |
 | `aircraft_database.url` | OpenSky CSV | Where `POST /api/update-db` downloads the aircraft database from |
 | `history.contact_gap_seconds` | 300 | How long a hex may go unheard before the visit is closed |
 | `history.flush_seconds` | 300 | Backstop flush interval for open contacts |
@@ -747,7 +762,9 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
-`tests/test_history_reports.py` checks each aggregate exactly on a handful of
+`tests/test_map_tiles.py` covers the tile cache: fetched once, refreshed
+when old, served stale when offline, nothing kept from a non-PNG answer, and
+the cap. `tests/test_history_reports.py` checks each aggregate exactly on a handful of
 visits, then checks on 90 seeded days that every page agrees on the count.
 `tests/test_history_days.py` covers visit kinds, home airport codes, the day
 strip (empty days, rolled-up days, open visits counted once) and the day and

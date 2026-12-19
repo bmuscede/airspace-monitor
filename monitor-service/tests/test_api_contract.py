@@ -42,7 +42,6 @@ def test_unbuilt_reads_answer_an_empty_value(client, path, expected):
 
 
 UNBUILT_ACTIONS = [
-    ("GET", "/api/map/tiles/10/301/366.png", None),
     ("GET", "/api/logs/file", None),
     ("POST", "/api/splitflap/test", {"test": "rehome"}),
     ("POST", "/api/splitflap/charsets", {"name": "logos", "flaps": [" ", "ACA"]}),

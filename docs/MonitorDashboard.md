@@ -11,7 +11,7 @@ The monitor-dashboard is the web-based Command Center for the Airspace Monitor p
 * **Styling:** Tailwind CSS v4 on top of the Airspace Monitor design system (tokens and `am-*` component classes in `src/styles/`)
 * **Type:** Barlow and IBM Plex Mono, self-hosted through `@fontsource` so the Pi needs no internet to draw them
 * **Icons:** Lucide React
-* **Map:** OpenStreetMap raster tiles under the radar, served through the service (`GET /api/map/tiles/...`) and laid out by `lib/mapTiles.ts` (no map library)
+* **Map:** OpenStreetMap raster tiles under the radar, laid out by `lib/mapTiles.ts` (no map library). The service fetches each tile once and keeps it (`GET /api/map/tiles/...`), so the map still draws when the Pi is offline
 
 ## Architecture
 
@@ -95,7 +95,7 @@ Available on the Settings → System page, allowing for rapid system management:
 Some endpoints are part of the contract but not yet built on the service (marked `TODO: implement` there). They still answer:
 
 * **Reads** return an empty value of the right shape, so the History and Aircraft pages and the settings read-outs show their empty states.
-* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence. Map tiles fall back to a blank tile.
+* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence.
 
 Reference names (`GET /api/reference`) are loaded at start and every five minutes after, since the service learns airline and type names from FlightAware as new codes are heard. Airline logos come from `GET /api/airlines/{icao}/logo`; an airline without one gets the plane icon.
 

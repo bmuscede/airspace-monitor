@@ -18,13 +18,14 @@ from data.aircraft_database import AircraftDatabase, DEFAULT_DB_URL
 from data.flightaware import FlightAwareClient, LookupStatus, ReferenceLookup
 from data.history import HistoryStore
 from data.history_reports import HistoryReports
+from data.map_tiles import DEFAULT_TILE_URL, TileCache
 from data.reference import ReferenceStore
 from data.visits import home_codes
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
 from utils.config import ConfigManager, SecondsSetting
 from utils.logs import GetLogger, SetLogLevel
-from utils.paths import AIRCRAFT_DB_PATH, AIRCRAFT_DB_UPDATE_PATH, HISTORY_DB_PATH
+from utils.paths import AIRCRAFT_DB_PATH, AIRCRAFT_DB_UPDATE_PATH, HISTORY_DB_PATH, MAP_TILE_DIR
 from utils.utils import haversine, bearing
 from models import (
     Aircraft,
@@ -85,6 +86,9 @@ class Controller:
             api_url=self.configManager.Get("openweathermap.url", ""),
             weather_ttl=self.configManager.Get("openweathermap.cache_ttl", 3600),
         )
+
+        # The dashboard's map tiles, fetched once each and kept on the Pi.
+        self.mapTiles = TileCache(MAP_TILE_DIR, url=self.configManager.Get("map.tile_url", DEFAULT_TILE_URL))
 
         # Persistence. Subscribes to the tracker rather than being called by
         # it — the tracker has no idea this exists.

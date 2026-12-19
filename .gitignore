@@ -20,4 +20,6 @@ data/history.db-wal
 data/history.db-shm
 # Databases from another schema version, set aside by HistoryStore.
 data/history.v*.db*
+# Map tiles under the radar, fetched once and kept.
+data/map-tiles/
 .pytest_cache/

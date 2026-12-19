@@ -33,3 +33,6 @@ AIRCRAFT_DB_UPDATE_PATH = os.path.join(DATA_DIR, "aircraft_database.downloaded.c
 
 # The flight history.
 HISTORY_DB_PATH = os.path.join(DATA_DIR, "history.db")
+
+# Map tiles under the radar, fetched once and kept (data/map_tiles.py).
+MAP_TILE_DIR = os.path.join(DATA_DIR, "map-tiles")

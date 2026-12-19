@@ -125,6 +125,13 @@ class ConfigManager:
                 "home_airport": "",
             },
             
+            # The map under the radar on the dashboard.
+            "map": {
+                # Where tiles are fetched from, once each, then kept on the
+                # Pi. {z}, {x} and {y} are filled in.
+                "tile_url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            },
+
             # Aircraft database settings.
             "aircraft_database": {
                 # The URL to the aircraft CSV that can be downloaded offline.
