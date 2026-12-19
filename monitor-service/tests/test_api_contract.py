@@ -30,7 +30,6 @@ EMPTY_READS = [
     ("/api/history/operators?range=30d", {"range": "30d", "visit_count": 0, "operators": []}),
     ("/api/history/regulars", []),
     ("/api/history/rare", []),
-    ("/api/reference", {"airlines": {}, "airports": {}, "aircraft_types": {}}),
     ("/api/network/link", {
         "interface": "wlan0", "ssid": None, "signal_dbm": None, "ip_address": None,
         "hostname": None, "connected_since": None,
@@ -72,7 +71,6 @@ def test_empty_heatmap_is_a_full_grid_of_zeros(client):
 
 
 UNBUILT_ACTIONS = [
-    ("GET", "/api/airlines/ACA/logo", None),
     ("GET", "/api/map/tiles/10/301/366.png", None),
     ("GET", "/api/logs/file", None),
     ("POST", "/api/splitflap/test", {"test": "rehome"}),

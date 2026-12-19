@@ -23,6 +23,7 @@ Each module here matches one router in `monitor-service/controller/routes/`. Eve
 | | | `GET /api/history/regulars` | `fetchRegulars` | Dashboard → Aircraft |
 | | | `GET /api/history/rare` | `fetchRareTypes` | Dashboard → Aircraft |
 | `reference.ts` | `reference.py` | `GET /api/reference` | `fetchReferenceData` | `components/ReferenceProvider.tsx` |
+| | | `GET /api/reference/airports/{icao}` | `resolveAirport` | Settings → Backend (home airport) |
 | | | `GET /api/airlines/{icao}/logo` | none: the `logo_url` in the reference data | `components/flight/AirlineMark.tsx` (as an image) |
 | `maps.ts` | `maps.py` | `GET /api/map/tiles/{z}/{x}/{y}.png` | `mapTileUrl` | `components/radar/MapUnderlay.tsx` (as images) |
 | `network.ts` | `network.py` | `GET`, `POST /api/wifi`, `DELETE /api/wifi/{ssid}` | `fetchWifiNetworks`, `addWifiNetwork`, `removeWifiNetwork` | `lib/useWifi.ts` |

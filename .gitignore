@@ -18,4 +18,6 @@ data/.aircraft_db.*.csv
 data/history.db
 data/history.db-wal
 data/history.db-shm
+# Databases from another schema version, set aside by HistoryStore.
+data/history.v*.db*
 .pytest_cache/

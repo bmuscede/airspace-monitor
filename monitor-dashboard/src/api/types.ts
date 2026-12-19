@@ -17,8 +17,15 @@ export interface AirlineInfo {
 }
 
 export interface AirportInfo {
-    city: string;
-    name: string;
+    icao: string | null;
+    iata: string | null;
+    city: string | null;
+    name: string | null;
+}
+
+/** An airport looked up by ICAO code, with the code contacts carry for it (IATA where there is one). */
+export interface ResolvedAirport extends AirportInfo {
+    code: string;
 }
 
 /** Lookups for the codes in flights and contacts. */

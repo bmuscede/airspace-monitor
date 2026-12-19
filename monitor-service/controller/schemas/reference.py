@@ -16,14 +16,21 @@ class AirlineInfo(BaseModel):
 
 
 class AirportInfo(BaseModel):
-    city: str
-    name: str
+    icao: Optional[str] = None
+    iata: Optional[str] = None
+    city: Optional[str] = None
+    name: Optional[str] = None
+
+
+class ResolvedAirport(AirportInfo):
+    """An airport looked up by ICAO code, with the code contacts carry for it."""
+    code: str
 
 
 class ReferenceData(BaseModel):
     # By ICAO airline designator: ACA, JZA, WJA.
     airlines: Dict[str, AirlineInfo] = {}
-    # By IATA airport code: YOW, YYZ, FRA.
+    # By the code contacts carry: IATA (YOW), or ICAO where there is none (CNP3).
     airports: Dict[str, AirportInfo] = {}
     # By ICAO type designator: B789 -> "Boeing 787-9".
     aircraft_types: Dict[str, str] = {}

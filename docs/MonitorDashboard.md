@@ -70,7 +70,7 @@ Dark and light themes are the design system's token sets, switched by `data-them
 
 9. **Settings → Overview:** A "Needs Attention" list worked out from the live state, and a card per settings page.
 
-10. **Settings → Backend:** Receiver position and range, the FlightAware and OpenWeatherMap credentials and cache lifetimes, the three `history.*` values and the live log level. Fields are validated before they can be saved, the header counts unsaved changes, and only the dotted keys that changed are sent to `POST /api/config`. Shortening history retention confirms first, since it deletes rows on the service's next sweep.
+10. **Settings → Backend:** Receiver position, range and home airport (typed as an ICAO code and named as you type, through `GET /api/reference/airports/{icao}`), the FlightAware and OpenWeatherMap credentials and cache lifetimes, the three `history.*` values and the live log level. Fields are validated before they can be saved, the header counts unsaved changes, and only the dotted keys that changed are sent to `POST /api/config`. Shortening history retention confirms first, since it deletes rows on the service's next sweep.
 
 11. **Settings → Split-Flap:** Rows and flaps with a character set and Chainlink channel per flap, the character sets themselves (editable, with a token-aware bulk field where `{ACA}` is one flap), auto re-home limits, and calibration. Duplicate or out-of-range channels are refused here rather than written, because a wrong channel fails silently on the hardware.
 
@@ -94,8 +94,10 @@ Available on the Settings → System page, allowing for rapid system management:
 
 Some endpoints are part of the contract but not yet built on the service (marked `TODO: implement` there). They still answer:
 
-* **Reads** return an empty value of the right shape, so the History and Aircraft pages, reference names and the settings read-outs show their empty states.
-* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence. Airline logos and map tiles fall back to the plane icon and a blank tile.
+* **Reads** return an empty value of the right shape, so the History and Aircraft pages and the settings read-outs show their empty states.
+* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence. Map tiles fall back to a blank tile.
+
+Reference names (`GET /api/reference`) are loaded at start and every five minutes after, since the service learns airline and type names from FlightAware as new codes are heard. Airline logos come from `GET /api/airlines/{icao}/logo`; an airline without one gets the plane icon.
 
 Notes marked "Not in the Service Yet" sit beside each of these until the service builds it. Quiet hours and the per-set fallback flap are config keys rather than endpoints, so they stay disabled until the service defines those keys.
 

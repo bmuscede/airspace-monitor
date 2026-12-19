@@ -105,6 +105,11 @@ is_hostname() {
     [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]
 }
 
+is_icao_airport() {
+    # Four capital letters or digits: CYOW, KJFK, CNP3.
+    [[ "$1" =~ ^[A-Z0-9]{4}$ ]]
+}
+
 # ---------------------------------------------------------
 # json_string <json> <key>
 #
@@ -282,10 +287,11 @@ read_install_mode() {
 # read_appliance_settings
 #
 # Prompts for the rest of what a headless first boot needs:
-# login password, hostname, time zone and receiver position.
+# login password, hostname, time zone, receiver position and
+# the home airport.
 #
-# Sets ROOT_PASSWORD, PI_HOSTNAME, PI_TIMEZONE, HOME_LAT and
-# HOME_LON.
+# Sets ROOT_PASSWORD, PI_HOSTNAME, PI_TIMEZONE, HOME_LAT,
+# HOME_LON and HOME_AIRPORT (empty when skipped).
 # ---------------------------------------------------------
 read_appliance_settings() {
     # DietPi ships root and dietpi both as "dietpi", and we install an SSH
@@ -339,6 +345,18 @@ read_appliance_settings() {
         HOME_LON="${HOME_LON:-${GEO_LON:-}}"
         is_longitude "${HOME_LON}" && break
         echo "  Enter a longitude between -180 and 180, e.g. -75.6972."
+    done
+    echo ""
+
+    # Optional. History calls a visit an arrival or a departure by this
+    # airport; without one every visit with a route is an overflight. It can
+    # be set later on the dashboard's Backend page.
+    while :; do
+        read -p "Home airport ICAO code, e.g. CYOW [leave blank to skip]: " HOME_AIRPORT
+        HOME_AIRPORT="$(printf '%s' "${HOME_AIRPORT}" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+        [ -z "${HOME_AIRPORT}" ] && break
+        is_icao_airport "${HOME_AIRPORT}" && break
+        echo "  Enter the airport's four-character ICAO code (CYOW, not YOW), or leave it blank."
     done
     echo ""
 }
@@ -541,6 +559,7 @@ inject_boot_config() {
         "# Written by scripts/flash.sh. Read by os/setup.sh on first boot." \
         "HOME_LAT=${HOME_LAT}" \
         "HOME_LON=${HOME_LON}" \
+        "HOME_AIRPORT=${HOME_AIRPORT:-}" \
         | ${SUDO} tee "${mount_dir}/airspace-monitor.conf" > /dev/null
 
     if [ ! -f "${ROOT_DIR}/os/setup.sh" ]; then

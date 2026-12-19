@@ -150,8 +150,13 @@ for now — but the History UI will eventually want to tell "quiet sky" apart fr
 
 ### history.py (Contact persistence)
 
-SQLite at `data/history.db`, created on first run. `schema_version` is populated
-so future phases have a migration hook.
+SQLite at `data/history.db`, created on first run. `schema_version` is 2: each
+contact also records its `operator`, the ICAO designator from an airline
+callsign (`ACA` for `ACA857`, NULL for a light aircraft broadcasting its
+registration), and the same file holds the reference tables (see
+`reference.py` below). There is no migration. A database written by another
+version is moved aside as `history.v<N>.db` and a fresh one started, rather
+than failing every insert against an old table.
 
 #### Write policy: write on close, not on ping
 
@@ -421,6 +426,42 @@ ADS-B does not carry.
 Includes a time-to-live memory cache per ident, `flightaware.cache_ttl` (default
 3600 seconds).
 
+Every route answer also carries both airports in full (`Route.origin_airport`,
+`Route.destination_airport`: code, ICAO, IATA, name, city), which is how the
+reference store learns airports. Three more lookups serve it, each sorted into
+`FOUND` / `NOT_FOUND` / `ERROR` the same way: `LookupAirport(icao)`
+(`/airports/{id}`), `LookupOperator(code)` (`/operators/{id}`) and
+`LookupAircraftType(code)` (`/aircraft/types/{type}`).
+
+### reference.py (Names behind the codes)
+
+`data/reference.py` keeps the names behind airport, airline and aircraft type
+codes in three tables in `history.db` (`airports`, `airlines`,
+`aircraft_types`), loaded into memory at start so `GET /api/reference` never
+waits on SQL. Everything comes from FlightAware:
+
+* **Airports** arrive free with every route lookup: `RouteEnricher` hands both
+  ends of each answer to the store. They are keyed by the code contacts carry
+  (IATA, or ICAO where there is none), with the ICAO code beside it.
+* **Airlines and aircraft types** are asked for by `controller/reference.py`'s
+  `ReferenceResolver`, once per code over the life of the appliance. It
+  subscribes to the tracker like `RouteEnricher`, but only queues codes on the
+  hardware thread; its own thread asks, one request every 10 seconds at most,
+  retrying unanswered codes with a backoff of up to an hour. A code
+  FlightAware does not know is recorded too, and asked again after 30 days.
+* **The home airport** (`radar.home_airport`) is resolved by ICAO code when
+  the service starts and when it is saved, and on demand by
+  `GET /api/reference/airports/{icao}` for the dashboard's Backend page.
+
+`Note*()` may be called from any thread and only touches memory. The hardware
+loop calls `ReferenceStore.Tick()` every cycle, which writes whatever changed in
+one transaction. Once the airports and airlines nearby are all known, that
+writes nothing.
+
+Airline logos are served from `data/logos/{ICAO}.png` by
+`GET /api/airlines/{icao}/logo`, and the reference data gives each airline a
+`logo_url` only when its file exists.
+
 ### logs.py (Two handlers, split by level and destination)
 
 The database write policy is carefully frugal, so the logger has to be too — the
@@ -549,15 +590,16 @@ Loading merges the file over the defaults object by object, so keys added to
 `utils/config.py` later are always present.
 
 That merge is what lets `os/setup.sh` seed a config at install time: it writes a
-`config.json` holding nothing but `radar.home_lat` and `radar.home_lon`, taken
-from `airspace-monitor.conf` on the boot partition, and every other key still
-comes from the defaults. It only writes when there is no `config.json` already,
+`config.json` holding nothing but `radar.home_lat`, `radar.home_lon` and
+`radar.home_airport`, taken from `airspace-monitor.conf` on the boot partition,
+and every other key still comes from the defaults. It only writes when there is no `config.json` already,
 so re-running the installer never overwrites a configured appliance.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `radar.home_lat` / `radar.home_lon` | `0.0` | Where the receiver is. Every distance and bearing is computed from here, and the tracker shows whichever aircraft is closest, so an error here shows the wrong aircraft rather than merely misplacing it on the radar. `scripts/flash.sh` collects this and `os/setup.sh` seeds it on first boot; the defaults put the receiver in the Atlantic |
 | `radar.max_range_nm` | 50 | Aircraft further away than this are dropped on read |
+| `radar.home_airport` | `""` | The airport beside the receiver, by ICAO code (`CYOW`). History tells arrivals and departures from overflights by it. `POST /api/config` stores it in capitals and refuses anything that is not four letters or digits with a 422; `scripts/flash.sh` asks for it, optionally |
 | `eink.rotate_180` | `true` | Turns the finished image 180 degrees on its way to the panel. On by default: the case in this repo holds the panel upside down. Set `false` for a panel mounted the other way up, or a bare one on the bench |
 | `display.refresh_seconds` | 120 | Shortest time between showing one flight and the next, on both displays |
 | `display.hold_seconds` | 60 | How long the displayed aircraft stays the target after the receiver stops hearing it |
@@ -578,8 +620,8 @@ so re-running the installer never overwrites a configured appliance.
 | `splitflap.auto_rehome` | on | Re-home modules that fall into `SENSOR_ERROR`, rate limited |
 | `splitflap.calibration.calibrated` | `false` | Set once home offsets have been saved to the display's flash |
 
-The Settings UI exposes the FlightAware, radar, history and display timing
-keys; the rest are edited in the file. `log_level`, `history.contact_gap_seconds`,
+The Settings UI exposes the FlightAware, radar (home airport included),
+history and display timing keys; the rest are edited in the file. `log_level`, `history.contact_gap_seconds`,
 `history.flush_seconds` and `history.retention_days` are applied to the live
 objects on save, and the `display.*` timings and `splitflap.page_seconds` are
 read every cycle, so none of these needs a restart.
@@ -646,5 +688,9 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
+`tests/test_reference.py` covers the reference lookups, the store's
+write-only-what-changed policy and restart, the resolver's queue and backoff,
+operators from callsigns, setting aside an old database, and the reference
+endpoints.
 `tests/test_aircraft_database.py` loads the real bundled CSV, so a path or
 format mistake fails a test rather than turning every aircraft into `???`.

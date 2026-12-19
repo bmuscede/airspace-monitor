@@ -1,4 +1,5 @@
 import math
+import re
 from dataclasses import dataclass
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Union
@@ -8,6 +9,18 @@ from typing import List, Optional, Union
 # aircraft database / FlightAware fill in the rest later (or never), so every
 # identity field has to have a well-known "unset" value.
 UNKNOWN = "???"
+
+# An airline callsign: the operator's three-letter ICAO designator, then a
+# flight number that starts with a digit (ACA857, JZA8123, WJA2K). Light
+# aircraft broadcast their registration instead (CGABC, N123AB), which this
+# deliberately does not match.
+_AIRLINE_CALLSIGN = re.compile(r"^([A-Z]{3})[0-9][A-Z0-9]{0,4}$")
+
+
+def operator_from_callsign(flight: Optional[str]) -> Optional[str]:
+    """The ICAO designator of whoever operates a flight, from its callsign, or None."""
+    match = _AIRLINE_CALLSIGN.match((flight or "").strip().upper())
+    return match.group(1) if match else None
 
 
 def _as_int(value) -> int:

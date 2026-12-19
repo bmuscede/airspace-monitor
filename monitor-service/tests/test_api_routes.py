@@ -32,6 +32,7 @@ EXPECTED_ROUTES = {
     ("GET", "/api/history/regulars"),
     ("GET", "/api/history/rare"),
     ("GET", "/api/reference"),
+    ("GET", "/api/reference/airports/{icao}"),
     ("GET", "/api/airlines/{icao}/logo"),
     ("GET", "/api/map/tiles/{z}/{x}/{y}.png"),
     ("GET", "/api/wifi"),
@@ -69,7 +70,7 @@ def _operations():
 
 class FakeConfig:
     def __init__(self):
-        self.values = {"radar.home_lat": 45.0, "log_level": "INFO"}
+        self.values = {"radar.home_lat": 45.0, "radar.home_airport": "", "log_level": "INFO"}
         self.saved = False
 
     def GetAll(self):
@@ -97,7 +98,9 @@ def controller():
             "contacts": [], "before": before, "before_id": before_id, "limit": limit,
         },
         GetHistoryStats=lambda range_key: {"range": range_key},
+        referenceResolver=SimpleNamespace(wanted=[]),
     )
+    fake.referenceResolver.Want = lambda kind, code: fake.referenceResolver.wanted.append((kind, code))
     api.AttachController(fake)
     yield fake
     del api.app.state.controller
@@ -142,3 +145,18 @@ def test_config_save_applies_known_keys_and_lists_the_rest(client, controller):
 def test_routes_answer_503_before_a_controller_is_attached(client):
     assert not hasattr(api.app.state, "controller")
     assert client.get("/api/flights").status_code == 503
+
+
+def test_the_home_airport_is_stored_as_an_icao_code_and_resolved(client, controller):
+    body = client.post("/api/config", json={"radar": {"home_airport": " cyow"}}).json()
+    assert body == {"status": "saved", "ignored": []}
+    assert controller.configManager.values["radar.home_airport"] == "CYOW"
+    assert controller.referenceResolver.wanted == [("airport", "CYOW")]
+
+
+def test_a_home_airport_that_is_not_an_icao_code_saves_nothing(client, controller):
+    response = client.post("/api/config", json={"radar.home_airport": "Ottawa", "radar.home_lat": 1.0})
+    assert response.status_code == 422
+    assert "ICAO" in response.json()["detail"]
+    assert controller.configManager.values["radar.home_lat"] == 45.0
+    assert not controller.configManager.saved

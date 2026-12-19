@@ -45,11 +45,15 @@ class RouteEnricher:
     answer will not change, and every call costs money), but an error is
     retried with a backoff. Recording the attempt before the call, as this used
     to, turned one timeout into "???" for the whole visit.
+
+    Each answer also names both airports in full, which is how the reference
+    store learns airport names and cities without lookups of its own.
     """
 
-    def __init__(self, client, tracker, clock: Callable[[], float] = time.monotonic, logger=None):
+    def __init__(self, client, tracker, clock: Callable[[], float] = time.monotonic, logger=None, reference=None):
         self._client = client
         self._tracker = tracker
+        self._reference = reference
         self._clock = clock
         self.logger = logger if logger is not None else GetLogger("RouteEnricher")
         self._visits: Dict[str, _Visit] = {}
@@ -109,6 +113,11 @@ class RouteEnricher:
         return candidates
 
     def _apply(self, contact: Contact, route: Route) -> None:
+        if self._reference is not None:
+            for airport in (route.origin_airport, route.destination_airport):
+                if airport is not None:
+                    self._reference.NoteAirport(airport)
+
         fields = {
             "origin": route.origin,
             "destination": route.destination,

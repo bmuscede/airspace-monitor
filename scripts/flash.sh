@@ -72,6 +72,7 @@ fi
 echo "Hostname  - ${PI_HOSTNAME}"
 echo "Time zone - ${PI_TIMEZONE}"
 echo "Position  - ${HOME_LAT}, ${HOME_LON}"
+echo "Airport   - ${HOME_AIRPORT:-none (set it later on the dashboard)}"
 if [ "${INSTALL_MODE}" = "bare" ]; then
     echo "Install   - BARE: nothing of ours runs on first boot"
 else

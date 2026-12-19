@@ -407,12 +407,23 @@ done
 # collected the position; this is the first point at which there is a
 # config.json to put it in.
 #
-# Only these two keys are written. ConfigManager merges the file over its
+# The home airport rides along when one was given: an ICAO code that history
+# uses to call visits arrivals or departures.
+#
+# Only these keys are written. ConfigManager merges the file over its
 # defaults object by object, so everything else still comes from the defaults.
 # ---------------------------------------------------------
 log_progress "[6/9] Seeding receiver location..."
 HOME_LAT="$(flash_setting HOME_LAT)"
 HOME_LON="$(flash_setting HOME_LON)"
+HOME_AIRPORT="$(flash_setting HOME_AIRPORT)"
+
+# Optional, so a bad value is dropped rather than stopping anything. It is
+# about to be written into JSON, so only four capitals or digits get through.
+if [ -n "${HOME_AIRPORT}" ] && ! [[ "${HOME_AIRPORT}" =~ ^[A-Z0-9]{4}$ ]]; then
+    note_failure "The flashed home airport '${HOME_AIRPORT}' is not an ICAO code. Set it on the dashboard's Backend page."
+    HOME_AIRPORT=""
+fi
 
 # Validated here too, not just at flash time: this is a file on a partition
 # anyone can edit, and it is about to be written into JSON.
@@ -424,11 +435,12 @@ if [[ "${HOME_LAT}" =~ ^-?[0-9]{1,2}(\.[0-9]+)?$ ]] && [[ "${HOME_LON}" =~ ^-?[0
 {
     "radar": {
         "home_lat": ${HOME_LAT},
-        "home_lon": ${HOME_LON}
+        "home_lon": ${HOME_LON},
+        "home_airport": "${HOME_AIRPORT}"
     }
 }
 EOF
-        echo "Receiver position set to ${HOME_LAT}, ${HOME_LON}."
+        echo "Receiver position set to ${HOME_LAT}, ${HOME_LON}${HOME_AIRPORT:+, home airport ${HOME_AIRPORT}}."
     fi
 
     # readsb uses the receiver location for range filtering and for decoding

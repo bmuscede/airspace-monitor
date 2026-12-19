@@ -116,6 +116,7 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
             facts: [
                 { label: 'Home Position', value: formatPosition(config.home_lat, config.home_lon) },
                 { label: 'Radar Range', value: `${config.max_radar_range_nm} NM` },
+                { label: 'Home Airport', value: config.home_airport || 'None', mono: !!config.home_airport },
                 { label: 'FlightAware Key', value: keyState(config.flightaware_api_key), mono: false },
                 { label: 'Weather Key', value: keyState(config.openweathermap_api_key), mono: false },
                 { label: 'Change Interval', value: `${config.display_refresh_seconds} s` },

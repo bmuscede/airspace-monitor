@@ -5,10 +5,13 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from models import Contact, ContactClosed, TrackerEvent, UNKNOWN
+from models import Contact, ContactClosed, TrackerEvent, UNKNOWN, operator_from_callsign
 from utils.logs import GetLogger
 
-SCHEMA_VERSION = 1
+# Version 2 adds contacts.operator and the reference tables (data/reference.py).
+# There is no migration: a database written by any other version is set aside
+# as history.v<N>.db and a fresh one started (see _set_aside_other_versions).
+SCHEMA_VERSION = 2
 
 DEFAULT_FLUSH_SECONDS = 300
 DEFAULT_RETENTION_DAYS = 90
@@ -27,6 +30,9 @@ SCHEMA_STATEMENTS = [
         id              INTEGER PRIMARY KEY,
         hex             TEXT    NOT NULL,
         flight          TEXT,
+        -- ICAO designator from the callsign (ACA for ACA857); NULL for
+        -- light aircraft broadcasting their registration.
+        operator        TEXT,
         registration    TEXT,
         aircraft_type   TEXT,
         origin          TEXT,
@@ -46,6 +52,7 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_contacts_last_seen  ON contacts(last_seen DESC)",
     "CREATE INDEX IF NOT EXISTS idx_contacts_first_seen ON contacts(first_seen)",
     "CREATE INDEX IF NOT EXISTS idx_contacts_hex        ON contacts(hex)",
+    "CREATE INDEX IF NOT EXISTS idx_contacts_operator   ON contacts(operator)",
     """
     CREATE TABLE IF NOT EXISTS daily_stats (
         day             TEXT PRIMARY KEY,
@@ -147,11 +154,45 @@ class HistoryStore:
         connection.execute("PRAGMA busy_timeout=5000")
         return connection
 
+    def _set_aside_other_versions(self) -> None:
+        """
+        Moves a database written by another schema version out of the way.
+
+        CREATE TABLE IF NOT EXISTS leaves an old table as it was, so an old
+        contacts table would fail every insert that names a newer column, and
+        each failure is only a logged error while the appliance looks fine.
+        Starting afresh, with the old file kept beside it, is honest instead.
+        """
+        if not os.path.exists(self.db_path):
+            return
+        try:
+            connection = sqlite3.connect(self.db_path, timeout=5.0)
+            try:
+                row = connection.execute("SELECT version FROM schema_version").fetchone()
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            # No schema_version table: a file this store never finished creating.
+            return
+        if row is None or row[0] == SCHEMA_VERSION:
+            return
+
+        base, extension = os.path.splitext(self.db_path)
+        target = f"{base}.v{row[0]}{extension}"
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(self.db_path + suffix):
+                os.replace(self.db_path + suffix, target + suffix)
+        self.logger.warning(
+            f"{self.db_path} was written by schema version {row[0]}, not {SCHEMA_VERSION}. "
+            f"It has been moved to {target} and a new history started."
+        )
+
     def _initialise(self) -> None:
         """
         Creates the schema and reconciles orphans, on a throwaway connection so
         we do not bind the writer to the constructing thread.
         """
+        self._set_aside_other_versions()
         connection = self._connect()
         try:
             with connection:
@@ -454,7 +495,7 @@ class HistoryStore:
         try:
             rows = self._reader().execute(
                 f"""
-                SELECT id, hex, flight, registration, aircraft_type, origin, destination,
+                SELECT id, hex, flight, operator, registration, aircraft_type, origin, destination,
                        first_seen, last_seen, closest_nm, closest_at, closest_bearing,
                        min_altitude, max_altitude, max_speed, sample_count, closed
                 FROM contacts
@@ -549,16 +590,16 @@ class HistoryStore:
 # --- SQL and row helpers --------------------------------------------------
 
 _COLUMNS = (
-    "hex, flight, registration, aircraft_type, origin, destination, "
+    "hex, flight, operator, registration, aircraft_type, origin, destination, "
     "first_seen, last_seen, closest_nm, closest_at, closest_bearing, "
     "min_altitude, max_altitude, max_speed, sample_count, closed"
 )
 
-_INSERT_SQL = f"INSERT INTO contacts ({_COLUMNS}) VALUES ({', '.join(['?'] * 16)})"
+_INSERT_SQL = f"INSERT INTO contacts ({_COLUMNS}) VALUES ({', '.join(['?'] * 17)})"
 
 _UPDATE_SQL = """
 UPDATE contacts SET
-    hex = ?, flight = ?, registration = ?, aircraft_type = ?, origin = ?,
+    hex = ?, flight = ?, operator = ?, registration = ?, aircraft_type = ?, origin = ?,
     destination = ?, first_seen = ?, last_seen = ?, closest_nm = ?,
     closest_at = ?, closest_bearing = ?, min_altitude = ?, max_altitude = ?,
     max_speed = ?, sample_count = ?, closed = ?
@@ -615,6 +656,7 @@ def _contact_values(contact: Contact, closed: int) -> Tuple:
     return (
         contact.hex,
         _nullable(contact.flight),
+        operator_from_callsign(_nullable(contact.flight)),
         _nullable(contact.registration),
         _nullable(contact.aircraft_type),
         _nullable(contact.origin),

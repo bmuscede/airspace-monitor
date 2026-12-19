@@ -8,6 +8,7 @@ import { numberValue, parseNumberInput } from '../../lib/forms';
 import { useApi } from '../../lib/useApi';
 import { LOG_LEVELS } from '../../types';
 import type { Config, LogLevel, NumericConfigKey } from '../../types';
+import { HomeAirportField } from './HomeAirportField';
 import { SETTINGS_PAGES } from './pages';
 
 interface BackendSettingsProps {
@@ -133,6 +134,16 @@ export default function BackendSettings({
                 </FieldRow>
                 <FieldRow label="Radar Range" help="Outer ring of the scope, and the cut-off for what counts as a contact.">
                     <TextField label="Radar range" hideLabel width="sm" unit="NM" {...numberProps('max_radar_range_nm')} />
+                </FieldRow>
+                <FieldRow
+                    label="Home Airport"
+                    help="The airport beside the receiver, by ICAO code. History tells arrivals and departures here from overflights."
+                >
+                    <HomeAirportField
+                        value={config.home_airport}
+                        error={errors.home_airport}
+                        onChange={value => setConfigField('home_airport', value)}
+                    />
                 </FieldRow>
             </Panel>
 

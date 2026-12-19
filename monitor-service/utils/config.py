@@ -52,6 +52,25 @@ def SecondsSetting(value, default: float) -> float:
     return max(0.0, seconds)
 
 
+_ICAO_AIRPORT = re.compile(r"^[A-Z0-9]{4}$")
+
+
+def AirportSetting(value) -> str:
+    """
+    radar.home_airport as stored: a four-character ICAO code in capitals
+    (" cyow" becomes "CYOW"), or "" for none. Raises ValueError for anything
+    else, with a sentence the dashboard can show.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("The home airport is an ICAO code, like CYOW.")
+    code = value.strip().upper()
+    if code and not _ICAO_AIRPORT.match(code):
+        raise ValueError(f"{value.strip()!r} is not an ICAO airport code. It has four letters or digits, like CYOW.")
+    return code
+
+
 def FlattenKeys(data: dict, prefix: str = "") -> dict:
     """
     Turns a nested configuration payload into {dotted key: value}, which is
@@ -99,6 +118,11 @@ class ConfigManager:
                 "home_lat": 0.0,
                 "home_lon": 0.0,
                 "max_range_nm": 50,
+
+                # The airport the receiver sits beside, by ICAO code (CYOW).
+                # History calls a visit an arrival or a departure by it.
+                # Empty means none: every visit with a route is an overflight.
+                "home_airport": "",
             },
             
             # Aircraft database settings.

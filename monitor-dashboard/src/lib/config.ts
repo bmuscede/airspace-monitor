@@ -7,6 +7,7 @@ export const DEFAULT_CONFIG: Config = {
     home_lat: 0,
     home_lon: 0,
     max_radar_range_nm: 50,
+    home_airport: '',
     flightaware_url: '',
     flightaware_api_key: '',
     flightaware_cache_ttl: 3600,
@@ -45,6 +46,7 @@ export const CONFIG_PATHS: Record<keyof Config, string> = {
     home_lat: 'radar.home_lat',
     home_lon: 'radar.home_lon',
     max_radar_range_nm: 'radar.max_range_nm',
+    home_airport: 'radar.home_airport',
     flightaware_url: 'flightaware.url',
     flightaware_api_key: 'flightaware.api_key',
     flightaware_cache_ttl: 'flightaware.cache_ttl',
@@ -66,6 +68,7 @@ export const CONFIG_LABELS: Record<keyof Config, string> = {
     home_lat: 'Home latitude',
     home_lon: 'Home longitude',
     max_radar_range_nm: 'Radar range',
+    home_airport: 'Home airport',
     flightaware_url: 'FlightAware URL',
     flightaware_api_key: 'FlightAware API key',
     flightaware_cache_ttl: 'FlightAware cache lifetime',
@@ -127,6 +130,7 @@ export function normalizeConfig(payload: unknown, previous: Config): Config {
         home_lat: numeric('home_lat'),
         home_lon: numeric('home_lon'),
         max_radar_range_nm: numeric('max_radar_range_nm'),
+        home_airport: text('home_airport'),
         flightaware_url: text('flightaware_url'),
         flightaware_api_key: text('flightaware_api_key'),
         flightaware_cache_ttl: numeric('flightaware_cache_ttl'),
@@ -167,6 +171,9 @@ export function toConfigPayload(current: Config, saved?: Config): Record<string,
     return Object.fromEntries(keys.map(key => [CONFIG_PATHS[key], current[key]]));
 }
 
+/** An ICAO airport code: four capital letters or digits (CYOW, KJFK, CNP3). The service refuses anything else. */
+export const ICAO_AIRPORT = /^[A-Z0-9]{4}$/;
+
 function urlError(value: string): string | undefined {
     if (!value.trim()) return undefined;
     try {
@@ -203,6 +210,10 @@ export function validateConfig(config: Config): ConfigErrors {
         config.max_radar_range_nm > 250
     ) {
         errors.max_radar_range_nm = 'Must be between 1 and 250 NM.';
+    }
+
+    if (config.home_airport && !ICAO_AIRPORT.test(config.home_airport)) {
+        errors.home_airport = config.home_airport.length === 3 ? 'Use the four-character ICAO code, like CYOW for YOW.' : 'Four letters or digits, like CYOW.';
     }
 
     const flightawareUrl = urlError(config.flightaware_url);

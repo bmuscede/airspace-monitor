@@ -11,11 +11,13 @@ from controller.display_gate import (
     DisplayGate,
 )
 from controller.enrichment import RouteEnricher
+from controller.reference import AIRPORT, ReferenceResolver
 from controller.state import SystemState
 from controller.tracker import ContactTracker, DEFAULT_DISPLAY_HOLD_SECONDS
 from data.aircraft_database import AircraftDatabase, DEFAULT_DB_URL
-from data.flightaware import FlightAwareClient
+from data.flightaware import FlightAwareClient, LookupStatus, ReferenceLookup
 from data.history import HistoryStore
+from data.reference import ReferenceStore
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
 from utils.config import ConfigManager, SecondsSetting
@@ -92,9 +94,19 @@ class Controller:
         )
         self.tracker.subscribe(self.history.handle_event)
 
-         # Route lookups: once per visit, by callsign and then by registration.
-        self.routeEnricher = RouteEnricher(self.flightAwareClient, self.tracker)
+        # Names behind the codes, kept in the same database. Opened after
+        # HistoryStore, which sets aside a database from another schema version.
+        self.referenceStore = ReferenceStore(HISTORY_DB_PATH)
+
+        # Route lookups: once per visit, by callsign and then by registration.
+        # Each answer also names both airports for the reference store.
+        self.routeEnricher = RouteEnricher(self.flightAwareClient, self.tracker, reference=self.referenceStore)
         self.tracker.subscribe(self.routeEnricher.handle_event)
+
+        # Airline and aircraft type names: once per code, on a thread of its own.
+        self.referenceResolver = ReferenceResolver(self.flightAwareClient, self.referenceStore)
+        self.tracker.subscribe(self.referenceResolver.handle_event)
+        self.referenceResolver.Want(AIRPORT, self.configManager.Get("radar.home_airport", ""))
 
         # Shutdown coordination. Shutdown() can arrive from a signal handler,
         # FastAPI's shutdown event, or /api/shutdown, so it has to be
@@ -135,6 +147,9 @@ class Controller:
         controller.api.AttachController(self)
 
         self._install_signal_handlers()
+
+        # Airline and aircraft type lookups run beside the hardware loop.
+        self.referenceResolver.Start()
 
         # Start the FastAPI server in a background daemon thread.
         web_thread = threading.Thread(target=self._start_webserver, daemon=True)
@@ -203,6 +218,9 @@ class Controller:
                 # Housekeeping: backstop flush and the daily retention pass.
                 # Two timestamp comparisons unless something is actually due.
                 self.history.Tick()
+                # Saves any airport, airline or type learned since the last
+                # cycle; nothing at all once they are all known.
+                self.referenceStore.Tick()
                 
                 # Push to the active display, at the pace the gate allows.
                 self._push_to_display(self.displayGate.select(self.tracker.current_display_target))
@@ -423,6 +441,21 @@ class Controller:
         """Recent completed contacts, newest first, keyset-paginated."""
         return self.history.GetContacts(before=before, before_id=before_id, limit=limit)
 
+    def ResolveAirport(self, icao: str):
+        """
+        An airport by ICAO code: from the reference store when it has been
+        seen, else straight from FlightAware, which then fills the store.
+        Returns the ReferenceLookup. Called from API threads, never the
+        hardware loop.
+        """
+        known = self.referenceStore.AirportByIcao(icao)
+        if known is not None:
+            return ReferenceLookup(LookupStatus.FOUND, known)
+        result = self.flightAwareClient.LookupAirport(icao)
+        if result.status is LookupStatus.FOUND:
+            self.referenceStore.NoteAirport(result.record)
+        return result
+
     def GetHistoryStats(self, range_key: str = "today") -> dict:
         """Aggregate history stats for a time range, computed in SQL."""
         stats = self.history.GetStats(range_key)
@@ -491,6 +524,12 @@ class Controller:
             self.history.Close()
         except Exception as e:
             self.logger.error(f"Error closing history store: {e}")
+
+        try:
+            self.referenceResolver.Stop()
+            self.referenceStore.Close()
+        except Exception as e:
+            self.logger.error(f"Error closing the reference store: {e}")
 
         # Release the split-flap's serial port. Only the real driver holds one;
         # DevDisplay and the E-Ink driver have nothing to close.

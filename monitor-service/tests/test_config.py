@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from utils.config import ConfigManager, FlattenKeys
+from utils.config import AirportSetting, ConfigManager, FlattenKeys
 
 
 def write_config(directory, data):
@@ -139,3 +139,20 @@ def test_flatten_keys_turns_a_payload_into_dotted_keys():
         "splitflap.channels": [0, 1],
         "splitflap.charsets": {},
     }
+
+
+# --- radar.home_airport -------------------------------------------------------
+
+@pytest.mark.parametrize("value,stored", [("CYOW", "CYOW"), (" cyow ", "CYOW"), ("", ""), (None, ""), ("KJFK", "KJFK")])
+def test_the_home_airport_is_stored_as_a_capitalised_icao_code(value, stored):
+    assert AirportSetting(value) == stored
+
+
+@pytest.mark.parametrize("value", ["YOW", "OTTAWA", "CY-W", 1234])
+def test_anything_but_an_icao_code_is_refused_with_a_sentence(value):
+    with pytest.raises(ValueError, match="ICAO"):
+        AirportSetting(value)
+
+
+def test_the_home_airport_defaults_to_none(tmp_path):
+    assert ConfigManager(str(tmp_path)).Get("radar.home_airport") == ""

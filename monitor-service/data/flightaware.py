@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import requests
 
+from data.reference import AircraftTypeRecord, AirlineRecord, AirportRecord
 from models import UNKNOWN
 from utils.logs import GetLogger
 
@@ -52,6 +53,9 @@ class Route:
     # The ICAO flight ident FlightAware has for the flight (ACA857), which is
     # how a registration lookup tells us the flight number.
     flight: str = UNKNOWN
+    # Everything the answer said about each airport, for the reference store.
+    origin_airport: Optional[AirportRecord] = None
+    destination_airport: Optional[AirportRecord] = None
 
     @property
     def known(self) -> bool:
@@ -62,6 +66,13 @@ class Route:
 class RouteLookup:
     status: LookupStatus
     route: Optional[Route] = field(default=None)
+
+
+@dataclass
+class ReferenceLookup:
+    """The answer to an airport, operator or aircraft type lookup."""
+    status: LookupStatus
+    record: Any = None
 
 
 def normalise_registration(registration: str) -> str:
@@ -91,6 +102,67 @@ def _airport_code(airport: Optional[Dict[str, Any]]) -> str:
         if code != UNKNOWN:
             return code
     return UNKNOWN
+
+
+def _optional(value: Any) -> Optional[str]:
+    text = _text(value)
+    return None if text == UNKNOWN else text
+
+
+def airport_from_payload(airport: Any) -> Optional[AirportRecord]:
+    """
+    An AeroAPI airport object, from a flight's origin or destination or from
+    /airports/{id}, keyed by the same code contacts carry (_airport_code).
+    """
+    code = _airport_code(airport)
+    if code == UNKNOWN:
+        return None
+    return AirportRecord(
+        code=code,
+        icao=_optional(airport.get("code_icao")),
+        iata=_optional(airport.get("code_iata")),
+        name=_optional(airport.get("name")),
+        city=_optional(airport.get("city")),
+    )
+
+
+def airline_from_payload(code: str, payload: Any) -> Optional[AirlineRecord]:
+    """An AeroAPI /operators/{id} answer."""
+    if not isinstance(payload, dict):
+        return None
+    name = _optional(payload.get("name"))
+    if name is None:
+        return None
+    return AirlineRecord(
+        code=code,
+        name=name,
+        short_name=_optional(payload.get("shortname")),
+        callsign=_optional(payload.get("callsign")),
+        country=_optional(payload.get("country")),
+    )
+
+
+def _manufacturer(value: Any) -> Optional[str]:
+    """FlightAware sometimes shouts: BOEING becomes Boeing, but ATR and de Havilland keep their casing."""
+    name = _optional(value)
+    if name and name.isupper() and len(name) > 4:
+        return name.title()
+    return name
+
+
+def aircraft_type_from_payload(code: str, payload: Any) -> Optional[AircraftTypeRecord]:
+    """An AeroAPI /aircraft/types/{type} answer: manufacturer "Boeing", type "787-9 Dreamliner"."""
+    if not isinstance(payload, dict):
+        return None
+    model = _optional(payload.get("type"))
+    if model is None:
+        return None
+    return AircraftTypeRecord(
+        code=code,
+        manufacturer=_manufacturer(payload.get("manufacturer")),
+        model=model,
+        description=_optional(payload.get("description")),
+    )
 
 
 def _timestamp(value: Any) -> Optional[float]:
@@ -159,6 +231,8 @@ def route_from_flight(flight: Dict[str, Any]) -> Route:
         destination_city=_text(destination.get("city")),
         destination_name=_text(destination.get("name")),
         flight=ident,
+        origin_airport=airport_from_payload(origin),
+        destination_airport=airport_from_payload(destination),
     )
 
 
@@ -247,6 +321,56 @@ class FlightAwareClient:
         return RouteLookup(LookupStatus.FOUND, route)
 
 
+    # --- Reference lookups: one per code, ever (see controller/reference.py) ---
+
+    def LookupAirport(self, icao: str) -> ReferenceLookup:
+        """An airport by ICAO code (CYOW), for resolving the home airport."""
+        icao = (icao or "").strip().upper()
+        status, payload = self._fetch(f"/airports/{quote(icao, safe='')}", f"airport {icao}")
+        record = airport_from_payload(payload) if status is LookupStatus.FOUND else None
+        return _reference_result(status, record)
+
+    def LookupOperator(self, code: str) -> ReferenceLookup:
+        """An airline or other operator by ICAO designator (ACA)."""
+        code = (code or "").strip().upper()
+        status, payload = self._fetch(f"/operators/{quote(code, safe='')}", f"operator {code}")
+        record = airline_from_payload(code, payload) if status is LookupStatus.FOUND else None
+        return _reference_result(status, record)
+
+    def LookupAircraftType(self, code: str) -> ReferenceLookup:
+        """An aircraft type by ICAO designator (B789)."""
+        code = (code or "").strip().upper()
+        status, payload = self._fetch(f"/aircraft/types/{quote(code, safe='')}", f"aircraft type {code}")
+        record = aircraft_type_from_payload(code, payload) if status is LookupStatus.FOUND else None
+        return _reference_result(status, record)
+
+    def _fetch(self, path: str, what: str) -> Tuple[LookupStatus, Any]:
+        """
+        One GET against AeroAPI, sorted the way LookupRoute sorts answers:
+        FOUND with the parsed body, NOT_FOUND for a definite no (4xx), ERROR
+        for no answer worth trusting (no key, network, 429, 5xx, bad JSON).
+        """
+        if not self.apiKey or not self.apiURL:
+            return LookupStatus.ERROR, None
+        try:
+            response = requests.get(f"{self.apiURL}{path}", headers={"x-apikey": self.apiKey}, timeout=REQUEST_TIMEOUT_SECONDS)
+        except Exception as e:
+            self.logger.warning(f"FlightAware lookup for {what} failed: {e}")
+            return LookupStatus.ERROR, None
+
+        status = response.status_code
+        if status == 429 or status >= 500:
+            self.logger.warning(f"FlightAware answered {status} for {what}; will retry later.")
+            return LookupStatus.ERROR, None
+        if status >= 400:
+            self.logger.info(f"FlightAware does not know {what} ({status}).")
+            return LookupStatus.NOT_FOUND, None
+        try:
+            return LookupStatus.FOUND, response.json()
+        except ValueError as e:
+            self.logger.warning(f"FlightAware sent an unreadable answer for {what}: {e}")
+            return LookupStatus.ERROR, None
+
     def GetNearbyFlights(self, lat: float, lon: float, radius_nm: float) -> List[Dict[str, Any]]:
         """
         Simulates an antenna by querying FlightAware for flights
@@ -285,3 +409,10 @@ class FlightAwareClient:
         except Exception as e:
             self.logger.error(f"Radar sweep failed: {e}")
             return []
+
+
+def _reference_result(status: LookupStatus, record: Any) -> ReferenceLookup:
+    """A FOUND answer that did not parse into a record is as good as NOT_FOUND."""
+    if status is LookupStatus.FOUND and record is None:
+        return ReferenceLookup(LookupStatus.NOT_FOUND)
+    return ReferenceLookup(status, record)

@@ -50,6 +50,8 @@ export interface Config {
   home_lat: number;
   home_lon: number;
   max_radar_range_nm: number;
+  /** ICAO code (CYOW), or '' for none. */
+  home_airport: string;
   flightaware_url: string;
   flightaware_api_key: string;
   flightaware_cache_ttl: number;
@@ -84,6 +86,7 @@ export const NUMERIC_CONFIG_KEYS = [
 export type NumericConfigKey = (typeof NUMERIC_CONFIG_KEYS)[number];
 
 export const TEXT_CONFIG_KEYS = [
+  'home_airport',
   'flightaware_url',
   'flightaware_api_key',
   'openweathermap_url',

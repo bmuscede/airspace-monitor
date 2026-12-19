@@ -1,15 +1,24 @@
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import RootModel
 
+from controller.reference import AIRPORT
 from controller.routes.deps import ControllerDep
-from utils.config import FlattenKeys
+from utils.config import AirportSetting, FlattenKeys
 from utils.logs import GetLogger, SetLogLevel
 
 router = APIRouter(prefix="/api", tags=["config"])
 
 logger = GetLogger("API")
+
+
+# Keys whose value is normalised or refused before it is stored. Each takes the
+# sent value and returns the one to store, or raises ValueError with a
+# sentence for the dashboard. Every other key is stored as sent.
+VALIDATORS: Dict[str, Callable[[Any], Any]] = {
+    "radar.home_airport": AirportSetting,
+}
 
 
 class ConfigUpdate(RootModel[Dict[str, Any]]):
@@ -50,6 +59,14 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
     if not changes:
         return {"status": "no changes", "ignored": ignored}
 
+    # Checked before anything is set, so a bad value saves nothing at all.
+    for key, validate in VALIDATORS.items():
+        if key in changes:
+            try:
+                changes[key] = validate(changes[key])
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e))
+
     # Set each changed value in the in-memory config.
     for key, value in changes.items():
         controller.configManager.Set(key, value)
@@ -64,6 +81,9 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
         controller.history.flush_seconds = changes["history.flush_seconds"]
     if "history.retention_days" in changes:
         controller.history.retention_days = changes["history.retention_days"]
+    if "radar.home_airport" in changes:
+        # Learn its name now rather than when a route first names it.
+        controller.referenceResolver.Want(AIRPORT, changes["radar.home_airport"])
 
     # Persist the updated config to disk.
     success = controller.configManager.SaveConfig()
