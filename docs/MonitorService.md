@@ -534,6 +534,18 @@ Airline logos are served from `data/logos/{ICAO}.png` by
 * `GET /api/logs/file` streams the whole live log as one text file: the
   rotated backups oldest first, then the file being written.
 
+### network.py (The Pi's connection)
+
+`GET /api/network/link` and `GET /api/network/scan` read the tools the image
+already has. `ip -4 route get 1.1.1.1` gives the interface traffic leaves by
+and its address. When that interface is Wi-Fi, `wpa_cli status` and
+`signal_poll` give the network and its signal. `wpa_cli scan_results` lists
+what the last scan heard, one entry per network name, strongest first, with
+hidden networks left out. A new scan is asked for at most once a minute.
+`wpa_cli` prints non-ASCII names as `\xNN` escapes, which are decoded. A tool
+that is missing or fails leaves its fields null rather than failing the
+request, so a dev machine gets the hostname and little else.
+
 ### map_tiles.py (The map under the radar)
 
 `GET /api/map/tiles/{z}/{x}/{y}.png` serves the dashboard's map from
@@ -775,7 +787,8 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
-`tests/test_system_info.py` covers the code version from a real git
+`tests/test_network.py` drives the link and scan from recorded `ip` and
+`wpa_cli` output. `tests/test_system_info.py` covers the code version from a real git
 checkout, the log download and the system info sizes; download progress is in
 `tests/test_aircraft_database.py`. `tests/test_map_tiles.py` covers the tile
 cache: fetched once, refreshed

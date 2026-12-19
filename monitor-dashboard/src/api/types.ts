@@ -267,13 +267,13 @@ export interface AircraftDbUpdate {
 
 /** What the Pi is connected to right now. */
 export interface NetworkLink {
+    /** The interface traffic leaves by: wlan0, or eth0 on a wired Pi. */
     interface: string;
     /** The associated network, or null when not associated. */
     ssid: string | null;
     signal_dbm: number | null;
     ip_address: string | null;
     hostname: string | null;
-    connected_since: number | null;
 }
 
 /** A network the last scan heard. */

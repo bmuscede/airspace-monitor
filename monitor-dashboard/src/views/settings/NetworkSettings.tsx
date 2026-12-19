@@ -15,9 +15,7 @@ import {
 } from '../../components/ui';
 import { fetchNetworkLink, fetchVisibleNetworks } from '../../api/network';
 import type { NetworkLink, VisibleNetwork } from '../../api/types';
-import { formatUptime } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
-import { useNow } from '../../lib/useNow';
 import type { WifiNetwork } from '../../types';
 import { SETTINGS_PAGES } from './pages';
 
@@ -61,8 +59,6 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
     const [pendingRemoval, setPendingRemoval] = useState<WifiNetwork | null>(null);
     const page = SETTINGS_PAGES.network;
     const cannotAdd = !ssid.trim() || busy;
-    const now = useNow();
-
     const loadLink = useCallback((signal: AbortSignal) => fetchNetworkLink(signal), []);
     const loadVisible = useCallback((signal: AbortSignal) => fetchVisibleNetworks(signal), []);
     const link = useApi(loadLink).data;
@@ -90,19 +86,16 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
                         { label: 'IP Address', value: link?.ip_address ?? null },
                         { label: 'Hostname', value: link?.hostname ?? null },
                         { label: 'Dashboard', value: window.location.origin },
-                        {
-                            label: 'Uptime on This Link',
-                            value: link?.connected_since != null ? formatUptime(link.connected_since, now) : null,
-                        },
+                        { label: 'Interface', value: link ? (link.ssid ? `${link.interface} · Wi-Fi` : link.interface) : null },
                     ]}
                 />
-                <div className="mt-4">
-                    <Notice stub>
-                        Which network the Pi is actually on, its signal and its address are not reported by the service yet — they need a
-                        read of <span className="code">iwgetid</span>, <span className="code">iwconfig</span> and{' '}
-                        <span className="code">hostname -I</span>. The dashboard address above is simply the one this browser is using.
-                    </Notice>
-                </div>
+                {link && !link.ssid && (
+                    <p className="helper am-footnote mt-4">
+                        {link.interface.startsWith('wl')
+                            ? 'Not on a Wi-Fi network right now. The Pi joins any saved network below that it can hear.'
+                            : 'On a wired connection, so the saved Wi-Fi networks below are not in use.'}
+                    </p>
+                )}
             </Panel>
 
             <Panel title="Saved Networks" icon={Server} meta="/etc/wpa_supplicant/wpa_supplicant.conf">
@@ -163,7 +156,7 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
                 >
                     <Notice tone="caution" title="This Page Can Go With It">
                         If you forget the network this page arrived over, the dashboard goes with it — the request that removes it travels
-                        over that link. The service does not report which network it is on, so every removal confirms first.
+                        over that link. Every removal confirms first, and says so when it is the network the Pi is on now.
                     </Notice>
                 </FieldRow>
             </Panel>
@@ -219,7 +212,8 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
                 The list, add and remove are <span className="code">GET/POST /api/wifi</span> and{' '}
                 <span className="code">DELETE /api/wifi/{'{ssid}'}</span>, rewriting <span className="code">wpa_supplicant.conf</span> and
                 reconfiguring <span className="code">wlan0</span> each time. The Connection panel reads{' '}
-                <span className="code">GET /api/network/link</span>, and each network's state the last scan,{' '}
+                <span className="code">GET /api/network/link</span> (<span className="code">ip route</span> and{' '}
+                <span className="code">wpa_cli</span> on the Pi), and each network's state the last scan,{' '}
                 <span className="code">GET /api/network/scan</span>.
             </p>
 
@@ -227,7 +221,11 @@ export default function NetworkSettings({ networks, loading, failed, busy, onRel
                 open={pendingRemoval !== null}
                 destructive
                 title={`Forget ${pendingRemoval?.ssid ?? 'this network'}?`}
-                description="The service rewrites wpa_supplicant.conf and reconfigures wlan0, which drops the link for a second or two. If this is the network the dashboard is reached over, it will not come back on its own."
+                description={
+                    pendingRemoval && link?.ssid === pendingRemoval.ssid
+                        ? 'The Pi is on this network now. The service rewrites wpa_supplicant.conf and reconfigures wlan0, and unless the Pi can hear another saved network, it and this dashboard stay offline until someone connects it again.'
+                        : 'The service rewrites wpa_supplicant.conf and reconfigures wlan0, which drops the link for a second or two.'
+                }
                 confirmLabel="Forget Network"
                 onConfirm={() => {
                     const target = pendingRemoval;

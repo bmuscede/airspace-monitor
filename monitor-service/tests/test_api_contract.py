@@ -18,11 +18,6 @@ def client():
 
 
 EMPTY_READS = [
-    ("/api/network/link", {
-        "interface": "wlan0", "ssid": None, "signal_dbm": None, "ip_address": None,
-        "hostname": None, "connected_since": None,
-    }),
-    ("/api/network/scan", []),
     ("/api/splitflap/state", {"connected": None, "port": None, "firmware": None, "last_write_at": None, "showing": None}),
     ("/api/splitflap/ports", []),
     ("/api/splitflap/modules", []),

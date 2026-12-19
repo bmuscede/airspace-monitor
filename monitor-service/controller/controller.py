@@ -20,6 +20,7 @@ from data.flightaware import FlightAwareClient, LookupStatus, ReferenceLookup
 from data.history import HistoryStore
 from data.history_reports import HistoryReports
 from data.map_tiles import DEFAULT_TILE_URL, TileCache
+from data.network import NetworkStatus
 from data.reference import ReferenceStore
 from data.visits import home_codes
 from data.openweathermap import OpenweathermapClient
@@ -92,6 +93,9 @@ class Controller:
             api_url=self.configManager.Get("openweathermap.url", ""),
             weather_ttl=self.configManager.Get("openweathermap.cache_ttl", 3600),
         )
+
+        # What the Pi is connected to, for Settings > Network.
+        self.network = NetworkStatus()
 
         # The dashboard's map tiles, fetched once each and kept on the Pi.
         self.mapTiles = TileCache(MAP_TILE_DIR, url=self.configManager.Get("map.tile_url", DEFAULT_TILE_URL))

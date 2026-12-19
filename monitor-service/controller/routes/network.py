@@ -32,13 +32,14 @@ def remove_wifi_network(ssid: str, controller: ControllerDep):
     return {"status": "removed" if success else "error", "ssid": ssid}
 
 @router.get("/network/link")
-def get_network_link() -> NetworkLink:
-    """The network wlan0 is associated with, its signal, address and hostname."""
-    # TODO: implement (empty until then).
-    return NetworkLink()
+def get_network_link(controller: ControllerDep) -> NetworkLink:
+    """
+    The interface traffic leaves by and its address, the hostname, and on
+    Wi-Fi the network and its signal (from `ip route` and `wpa_cli`).
+    """
+    return controller.network.Link()
 
 @router.get("/network/scan")
-def get_visible_networks() -> List[VisibleNetwork]:
-    """The networks the last scan heard, strongest first."""
-    # TODO: implement (empty until then).
-    return []
+def get_visible_networks(controller: ControllerDep) -> List[VisibleNetwork]:
+    """The networks the last scan heard, strongest first; a new scan is asked for at most once a minute."""
+    return controller.network.Visible()
