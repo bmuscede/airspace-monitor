@@ -95,7 +95,7 @@ Available on the Settings → System page, allowing for rapid system management:
 Some endpoints are part of the contract but not yet built on the service (marked `TODO: implement` there). They still answer:
 
 * **Reads** return an empty value of the right shape, so the History and Aircraft pages and the settings read-outs show their empty states.
-* **Actions, files and images** answer `501` with a sentence: the split-flap tests, adding or removing a character set, re-running calibration, and the log download. The error dialog shows that sentence.
+* **Actions** answer `501` with a sentence: the split-flap tests, adding or removing a character set, and re-running calibration. The error dialog shows that sentence.
 
 Reference names (`GET /api/reference`) are loaded at start and every five minutes after, since the service learns airline and type names from FlightAware as new codes are heard. Airline logos come from `GET /api/airlines/{icao}/logo`; an airline without one gets the plane icon.
 

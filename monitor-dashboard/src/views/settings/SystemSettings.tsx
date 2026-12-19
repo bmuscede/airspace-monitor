@@ -5,7 +5,6 @@ import {
     ConfirmDialog,
     FieldRow,
     Hint,
-    Notice,
     PageHeader,
     Panel,
     ReadOnlyGrid,
@@ -107,13 +106,9 @@ export default function SystemSettings({
                         },
                     ]}
                 />
-                <div className="mt-4 mb-2">
-                    <Notice stub>
-                        Code version, uptime, start time and file sizes are not reported by the service yet. The receiver link and service
-                        state come from <span className="code">/api/state</span>, and the contact count from{' '}
-                        <span className="code">/api/history/stats</span>.
-                    </Notice>
-                </div>
+                <p className="helper am-footnote mt-4 mb-2">
+                    The code version is the one running, read when the service started: after Pull Latest it changes with the restart.
+                </p>
                 <FieldRow first align="center" label="Hardware Output" help="Which display the service drives. Switches as soon as it is picked.">
                     <div className="flex flex-wrap items-center gap-3">
                         <SegmentedControl<DisplayMode>

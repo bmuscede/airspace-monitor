@@ -134,9 +134,11 @@ def test_background_loading_finishes(tmp_path):
 # --- "Update DB" --------------------------------------------------------------
 
 class FakeDownload:
-    def __init__(self, body, status=200):
+    def __init__(self, body, status=200, length=True):
         self.body = body.encode("utf-8")
         self.status = status
+        # Servers usually say how big the file is; progress needs it.
+        self.headers = {"Content-Length": str(len(self.body))} if length else {}
 
     def __enter__(self):
         return self
@@ -198,3 +200,43 @@ def test_a_failed_download_does_not_replace_a_working_database(tmp_path, monkeyp
     assert db.GetAircraftInfo("c05f1a")["reg"] == "C-FRSA"
     assert db.isUpdating is False
     assert not update.exists()
+
+
+# --- Progress, for GET /api/update-db -----------------------------------------
+
+def test_a_download_reports_its_progress_and_how_it_ended(tmp_path, monkeypatch, small_minimum):
+    bundled = write_db(tmp_path / "bundled.csv", [opensky_row("c05f1a", "C-OLD", "B788")])
+    body = HEADER + opensky_row("c05f1a", "C-FRSA", "B789") + opensky_row("c0ffee", "C-GXYZ", "C172")
+    seen = []
+
+    class Watched(FakeDownload):
+        def iter_content(self, chunk_size=1):
+            for chunk in super().iter_content(chunk_size=max(1, len(self.body) // 4)):
+                seen.append(db.UpdateStatus())
+                yield chunk
+
+    monkeypatch.setattr(aircraft_database.requests, "get", lambda *a, **k: Watched(body))
+    db = AircraftDatabase(bundled, updatePath=str(tmp_path / "update.csv"))
+    assert db.UpdateStatus() == {"updating": False, "progress": None, "started_at": None, "finished_at": None, "error": None}
+
+    assert db.DownloadDatabase() is True
+
+    assert all(status["updating"] for status in seen)
+    assert seen[0]["progress"] is None and 0 < seen[-1]["progress"] < 1
+    final = db.UpdateStatus()
+    assert final["updating"] is False and final["progress"] == 1.0 and final["error"] is None
+    assert final["finished_at"] >= final["started_at"]
+    assert db.Info()["rows"] == 2
+
+
+def test_a_failed_download_says_why(tmp_path, monkeypatch, small_minimum):
+    bundled = write_db(tmp_path / "bundled.csv", [opensky_row("c05f1a", "C-FRSA", "B789")])
+    monkeypatch.setattr(aircraft_database.requests, "get", lambda *a, **k: FakeDownload("<html>Moved</html>", length=False))
+    db = AircraftDatabase(bundled, updatePath=str(tmp_path / "update.csv"))
+
+    db.DownloadDatabase()
+
+    status = db.UpdateStatus()
+    assert status["updating"] is False
+    assert status["progress"] is None
+    assert "not a usable aircraft database" in status["error"]

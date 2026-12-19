@@ -2,7 +2,8 @@ import csv
 import os
 import tempfile
 import threading
-from typing import Dict, Optional
+import time
+from typing import Any, Dict, Optional
 
 import requests
 
@@ -54,6 +55,11 @@ class AircraftDatabase:
         self.isUpdating = False
         self.isLoaded = False
 
+        # How the download DownloadDatabase() is running (or last ran) is
+        # going, for GET /api/update-db. Replaced whole, never edited in place,
+        # so a reader on another thread never sees half an update.
+        self._update: Dict[str, Any] = {"progress": None, "started_at": None, "finished_at": None, "error": None}
+
         if background:
             threading.Thread(target=self.LoadIntoMemory, name="aircraft-db-load", daemon=True).start()
         else:
@@ -79,6 +85,7 @@ class AircraftDatabase:
             return False
 
         self.isUpdating = True
+        self._update = {"progress": None, "started_at": time.time(), "finished_at": None, "error": None}
         self.logger.info(f"Starting database download from {self.dbURL}...")
 
         target = self.updatePath or self.dbPath
@@ -91,13 +98,22 @@ class AircraftDatabase:
             with os.fdopen(handle, "wb") as dbFile:
                 with requests.get(self.dbURL, stream=True, timeout=60) as req:
                     req.raise_for_status()
+                    try:
+                        total = int(req.headers.get("Content-Length", ""))
+                    except ValueError:
+                        total = None
+                    done = 0
                     for chunk in req.iter_content(chunk_size=65536):
                         dbFile.write(chunk)
-            
+                        done += len(chunk)
+                        if total:
+                            self._update = {**self._update, "progress": min(1.0, done / total)}
+
             cache = self._parse(tempPath)
             if cache is None or len(cache) < MIN_VALID_ROWS:
                 rows = 0 if cache is None else len(cache)
                 self.logger.error(f"Downloaded file is not a usable aircraft database ({rows} rows). Keeping the current one.")
+                self._update = {**self._update, "error": f"The download was not a usable aircraft database ({rows} rows). The current one was kept."}
                 return False
 
             os.replace(tempPath, target)
@@ -109,6 +125,7 @@ class AircraftDatabase:
         
         except Exception as e:
             self.logger.error(f"Failed to download the aircraft database: {e}")
+            self._update = {**self._update, "error": f"The download failed: {e}"}
             return False
 
         finally:
@@ -117,7 +134,22 @@ class AircraftDatabase:
                     os.remove(tempPath)
                 except OSError:
                     pass
+            self._update = {**self._update, "finished_at": time.time()}
             self.isUpdating = False
+
+    def UpdateStatus(self) -> Dict[str, Any]:
+        """Whether a download is running, how far it has got, and how the last one ended."""
+        return {"updating": self.isUpdating, **self._update}
+
+    def Info(self) -> Optional[Dict[str, Any]]:
+        """The database in use: aircraft held, and when its file was written. None before it loads."""
+        if not self.isLoaded:
+            return None
+        try:
+            updated_at = os.path.getmtime(self.activePath)
+        except OSError:
+            updated_at = None
+        return {"rows": len(self.dbCache), "updated_at": updated_at}
 
     def LoadIntoMemory(self) -> bool:
         """Loads the active database file. Returns True if it loaded."""

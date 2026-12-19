@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import threading
+import time
 import uvicorn
 from typing import List, Optional
 
@@ -24,9 +25,10 @@ from data.visits import home_codes
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
 from utils.config import ConfigManager, SecondsSetting
-from utils.logs import GetLogger, SetLogLevel
+from utils.logs import GetLiveLogFiles, GetLogger, SetLogLevel
 from utils.paths import AIRCRAFT_DB_PATH, AIRCRAFT_DB_UPDATE_PATH, HISTORY_DB_PATH, MAP_TILE_DIR
 from utils.utils import haversine, bearing
+from utils.version import ReadCodeVersion
 from models import (
     Aircraft,
     StateInformation,
@@ -50,6 +52,10 @@ class Controller:
     def __init__(self, configDir: str, devMode: bool = False):
         self.logger = GetLogger("Controller")
         self.devMode = devMode
+
+        # What is running, and since when, for Settings > System.
+        self.startedAt = time.time()
+        self.codeVersion = ReadCodeVersion()
 
         # Initialize the core libraries.
         self.configManager = ConfigManager(configDir)
@@ -480,6 +486,26 @@ class Controller:
     def GetAircraftVisits(self, hex_code: str, limit: int) -> dict:
         """One airframe's visits, newest first, with the total held."""
         return self.history.GetAircraftVisits(hex_code, limit, live=self.tracker.contacts, home=self.HomeCodes())
+
+    def GetSystemInfo(self) -> dict:
+        """Code version, start time, the aircraft database in use, and the log and history sizes."""
+        def size(paths):
+            total = 0
+            for path in paths:
+                try:
+                    total += os.path.getsize(path)
+                except OSError:
+                    pass
+            return total
+
+        return {
+            "version": self.codeVersion,
+            "started_at": self.startedAt,
+            "aircraft_db": self.aircraftDB.Info(),
+            "live_log_bytes": size(GetLiveLogFiles()),
+            # The WAL holds recent writes until a checkpoint folds them in.
+            "history_db_bytes": size([HISTORY_DB_PATH, HISTORY_DB_PATH + "-wal"]),
+        }
 
     def _report(self, name: str, *args, **kwargs):
         """One of HistoryReports' aggregates, with the open contacts and home airport filled in."""

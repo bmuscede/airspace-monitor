@@ -521,6 +521,19 @@ Airline logos are served from `data/logos/{ICAO}.png` by
 `GET /api/airlines/{icao}/logo`, and the reference data gives each airline a
 `logo_url` only when its file exists.
 
+### System and logs
+
+* `GET /api/system/info` reports the running code's commit and branch
+  (`utils/version.py`, read from the checkout when the service starts, so a
+  pull shows only after the restart that applies it), when the service
+  started, the aircraft database in use (rows held and when its file was
+  written), and the live log and `history.db` (plus its WAL) sizes.
+* `GET /api/update-db` follows the download `POST /api/update-db` started:
+  `updating`, `progress` (0 to 1, when the server sends a length), when it
+  started and finished, and why the last one failed.
+* `GET /api/logs/file` streams the whole live log as one text file: the
+  rotated backups oldest first, then the file being written.
+
 ### map_tiles.py (The map under the radar)
 
 `GET /api/map/tiles/{z}/{x}/{y}.png` serves the dashboard's map from
@@ -762,7 +775,10 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
-`tests/test_map_tiles.py` covers the tile cache: fetched once, refreshed
+`tests/test_system_info.py` covers the code version from a real git
+checkout, the log download and the system info sizes; download progress is in
+`tests/test_aircraft_database.py`. `tests/test_map_tiles.py` covers the tile
+cache: fetched once, refreshed
 when old, served stale when offline, nothing kept from a non-PNG answer, and
 the cap. `tests/test_history_reports.py` checks each aggregate exactly on a handful of
 visits, then checks on 90 seeded days that every page agrees on the count.

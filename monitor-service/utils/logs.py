@@ -143,6 +143,16 @@ def GetLiveLogPath() -> str:
     return _live_log_path or LOG_FILE_NAME
 
 
+def GetLiveLogFiles() -> list:
+    """
+    The live log's files that exist, oldest first: the rotated backups
+    (live.log.2, live.log.1), then the file being written.
+    """
+    path = GetLiveLogPath()
+    candidates = [f"{path}.{n}" for n in range(LIVE_BACKUP_COUNT, 0, -1)] + [path]
+    return [candidate for candidate in candidates if os.path.exists(candidate)]
+
+
 def GetLogger(childName: str):
     """
     Creates a child logger that inherits the handlers from the base

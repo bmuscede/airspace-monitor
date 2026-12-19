@@ -12,10 +12,14 @@ logger = GetLogger("API")
 
 
 @router.get("/system/info")
-def get_system_info() -> SystemInfo:
-    """Code version, service start time, the aircraft CSV in use, and the log and history.db sizes."""
-    # TODO: implement (empty until then).
-    return SystemInfo()
+def get_system_info(controller: ControllerDep) -> SystemInfo:
+    """
+    The running code's commit and branch (read when the service started, so a
+    pull shows only after the restart that applies it), when the service
+    started, the aircraft database in use, and the live log and history.db
+    sizes.
+    """
+    return controller.GetSystemInfo()
 
 @router.post("/git-pull")
 def git_pull():
@@ -53,10 +57,9 @@ def update_aircraft_db(background_tasks: BackgroundTasks, controller: Controller
     return {"status": "started"}
 
 @router.get("/update-db")
-def get_aircraft_db_update() -> AircraftDbUpdate:
+def get_aircraft_db_update(controller: ControllerDep) -> AircraftDbUpdate:
     """Progress of the download POST /api/update-db started, and how the last one ended."""
-    # TODO: implement (empty until then).
-    return AircraftDbUpdate()
+    return controller.aircraftDB.UpdateStatus()
 
 @router.post("/restart-service")
 def restart_service():

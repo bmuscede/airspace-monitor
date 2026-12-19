@@ -1,7 +1,9 @@
-from fastapi import APIRouter
+import time
 
-from controller.routes.deps import not_implemented
-from utils.logs import GetLogger, GetLiveLogPath
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+
+from utils.logs import GetLiveLogFiles, GetLogger, GetLiveLogPath
 
 router = APIRouter(prefix="/api", tags=["logs"])
 
@@ -57,6 +59,28 @@ def get_logs():
 
 @router.get("/logs/file")
 def get_log_file():
-    """The whole live log file as text/plain, for download."""
-    # TODO: implement.
-    raise not_implemented("serve the log file")
+    """
+    The whole live log as text/plain, for download: the rotated backups
+    oldest first, then the file being written, as one file. Lines written
+    while it streams may or may not be in it.
+    """
+    files = GetLiveLogFiles()
+    if not files:
+        raise HTTPException(status_code=404, detail="The live log has not been written yet.")
+
+    def stream():
+        for path in files:
+            try:
+                with open(path, "rb") as log:
+                    while chunk := log.read(65536):
+                        yield chunk
+            except FileNotFoundError:
+                # Rotated away between listing and reading.
+                continue
+
+    name = time.strftime("airspace-monitor-%Y%m%d-%H%M.log")
+    return StreamingResponse(
+        stream(),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

@@ -26,11 +26,6 @@ EMPTY_READS = [
     ("/api/splitflap/state", {"connected": None, "port": None, "firmware": None, "last_write_at": None, "showing": None}),
     ("/api/splitflap/ports", []),
     ("/api/splitflap/modules", []),
-    ("/api/system/info", {
-        "version": None, "started_at": None, "aircraft_db": None,
-        "live_log_bytes": None, "history_db_bytes": None,
-    }),
-    ("/api/update-db", {"updating": False, "progress": None, "started_at": None, "finished_at": None, "error": None}),
 ]
 
 
@@ -42,7 +37,6 @@ def test_unbuilt_reads_answer_an_empty_value(client, path, expected):
 
 
 UNBUILT_ACTIONS = [
-    ("GET", "/api/logs/file", None),
     ("POST", "/api/splitflap/test", {"test": "rehome"}),
     ("POST", "/api/splitflap/charsets", {"name": "logos", "flaps": [" ", "ACA"]}),
     ("DELETE", "/api/splitflap/charsets/logos", None),
