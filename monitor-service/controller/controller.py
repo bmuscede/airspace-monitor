@@ -491,6 +491,20 @@ class Controller:
         """One airframe's visits, newest first, with the total held."""
         return self.history.GetAircraftVisits(hex_code, limit, live=self.tracker.contacts, home=self.HomeCodes())
 
+    def SplitFlap(self):
+        """The split-flap display, or None in development mode, where DevDisplay stands in for it."""
+        return None if self.devMode else self.splitflap
+
+    def ReconfigureSplitFlap(self) -> None:
+        """
+        Rebuilds the split-flap driver from the saved config, off the caller's
+        thread: closing the serial port waits for the driver's I/O thread.
+        """
+        display = self.SplitFlap()
+        if display is None:
+            return
+        threading.Thread(target=display.Reconfigure, name="splitflap-reconfigure", daemon=True).start()
+
     def GetSystemInfo(self) -> dict:
         """Code version, start time, the aircraft database in use, and the log and history sizes."""
         def size(paths):

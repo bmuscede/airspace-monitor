@@ -667,6 +667,25 @@ over. It also owns the calibration state (see below).
    first page. Within each page the longest wording that fits the row is used,
    falling back to shorter ones (`B789 CFVLQ`, then `B789`).
 
+   **The live side.** `/api/splitflap/*` (routes/splitflap.py) is what the
+   Settings page reads and runs, through `controller.SplitFlap()`, which is
+   None in development mode (DevDisplay stands in there and the routes say so):
+
+   | Endpoint | What it does |
+   |---|---|
+   | `GET /api/splitflap/state` | Connected or not, the port in use, the firmware build, when the flaps were last written, the flaps the modules *report* row by row (null while disconnected), whether a calibration is running, and how the last one ended |
+   | `GET /api/splitflap/ports` | The serial ports pyserial can see, for the port picker |
+   | `GET /api/splitflap/modules` | Per module, in flap order: `homed`, `rehomed` (re-homed automatically at least once), `homing`, `gave_up`, `fault` or `unknown`, with the count and time of its automatic re-homes since the start |
+   | `POST /api/splitflap/test` | `rehome` every module, `cycle` every flap (one forced full turn, ending where it started), or show `text` from the leftmost flap of the top row; answers the tokens no flap carried. The result is held from the hardware loop for 30 s (text 60 s), then the loop writes the display again. 409 while calibrating |
+   | `POST /api/splitflap/charsets`, `DELETE /api/splitflap/charsets/{name}` | Add a set (a new key, so not something `POST /api/config` will write) or remove one no flap uses. `default` cannot be removed; a name starting with `_` is refused, since the service reads those as commented out |
+   | `POST /api/splitflap/calibrate` | The calibration below, on demand and on a thread of its own: answers 202 straight away, and `state` follows it |
+
+   Saving any key the driver is built from (`enabled`, `port`, `rows`,
+   `channels`, `charsets`, `auto_rehome`) through `POST /api/config` calls
+   `SplitFlapDisplay.Reconfigure()`, which closes the serial port and builds
+   the driver again from the config, so flap settings apply without a
+   restart. One calibration runs at a time; a rebuild abandons one under way.
+
 The display itself is the `splitflap/` package, which knows nothing about aircraft:
 
 | Module | What is in it |
@@ -685,7 +704,9 @@ disturbing its siblings. `POST /api/config` accepts either shape —
 `{"radar": {"home_lat": 43.65}}` or `{"radar.home_lat": 43.65}` — applies only
 the keys sent, and ignores (and reports) keys the config does not define.
 Loading merges the file over the defaults object by object, so keys added to
-`utils/config.py` later are always present.
+`utils/config.py` later are always present. The exception is an object whose
+entries the user names (`WHOLE_OBJECTS`: so far only `splitflap.charsets`):
+once the file has one it is taken whole, so deleting an entry sticks.
 
 That merge is what lets `os/setup.sh` seed a config at install time: it writes a
 `config.json` holding nothing but `radar.home_lat`, `radar.home_lon` and
@@ -714,7 +735,7 @@ so re-running the installer never overwrites a configured appliance.
 | `splitflap.port` | `""` | Serial port of the Chainlink controller; empty auto-detects it |
 | `splitflap.rows` | `[]` | How the channels are grouped into rows of flaps, e.g. `[14, 14, 14]`; empty is one row |
 | `splitflap.channels` | `[]` | One `{channel, charset}` per flap, left to right then top to bottom |
-| `splitflap.charsets` | two | The flaps on each kind of spool, in the order they fall. Multi-character names are logo flaps (`{ACA}`) |
+| `splitflap.charsets` | two | The flaps on each kind of spool, in the order they fall. Multi-character names are logo flaps (`{ACA}`). Taken whole from the file rather than merged with the defaults, so a removed set stays removed |
 | `splitflap.page_seconds` | 20 | How long each page of a flight is up, when the rows cannot show it all at once |
 | `splitflap.auto_rehome` | on | Re-home modules that fall into `SENSOR_ERROR`, rate limited |
 | `splitflap.calibration.calibrated` | `false` | Set once home offsets have been saved to the display's flash |
@@ -732,7 +753,9 @@ remembers is whether they have ever been saved. On the first start where
 `splitflap.calibration.calibrated` is false, the service homes every module,
 checks none of them are faulted, asks the firmware to save the offsets, and
 records that it did. A failed attempt leaves the flag alone, so the next start
-tries again. Clearing the flag forces a fresh pass.
+tries again. Clearing the flag forces a fresh pass, and Settings > Split-Flap
+can run one straight away (`POST /api/splitflap/calibrate`), reporting how it
+ended without a trip to the log.
 
 That automatic pass only persists the offsets the modules homed to. The
 per-flap procedure that measures them (nudge a tenth of a flap at a time, name
@@ -801,6 +824,9 @@ airframe queries with visits still in range. `tests/test_reference.py` covers
 the reference lookups, the store's
 write-only-what-changed policy and restart, the resolver's queue and backoff,
 operators from callsigns, setting aside an old database, and the reference
-endpoints.
+endpoints. `tests/test_splitflap_live.py` feeds the driver state reports to
+pin its re-home history, and runs the display's live side, the tests,
+one-at-a-time calibration, the driver rebuild and the character set endpoints
+against a stand-in driver.
 `tests/test_aircraft_database.py` loads the real bundled CSV, so a path or
 format mistake fails a test rather than turning every aircraft into `???`.

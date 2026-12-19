@@ -29,13 +29,13 @@ Each module here matches one router in `monitor-service/controller/routes/`. Eve
 | `network.ts` | `network.py` | `GET`, `POST /api/wifi`, `DELETE /api/wifi/{ssid}` | `fetchWifiNetworks`, `addWifiNetwork`, `removeWifiNetwork` | `lib/useWifi.ts` |
 | | | `GET /api/network/link` | `fetchNetworkLink` | Settings → Overview, Network |
 | | | `GET /api/network/scan` | `fetchVisibleNetworks` | Settings → Network |
-| `splitflap.ts` | `splitflap.py` | `GET /api/splitflap/state` | `fetchSplitFlapState` | Settings → Split-Flap |
-| | | `GET /api/splitflap/ports` | `fetchSerialPorts` | Settings → Split-Flap |
-| | | `GET /api/splitflap/modules` | `fetchModuleHealth` | Settings → Split-Flap |
+| `splitflap.ts` | `splitflap.py` | `GET /api/splitflap/state` | `fetchSplitFlapState` | `views/settings/useSplitFlapLive.ts` |
+| | | `GET /api/splitflap/ports` | `fetchSerialPorts` | `views/settings/useSplitFlapLive.ts` |
+| | | `GET /api/splitflap/modules` | `fetchModuleHealth` | `views/settings/useSplitFlapLive.ts` |
 | | | `POST /api/splitflap/test` | `runDisplayTest` | Settings → Split-Flap |
 | | | `POST /api/splitflap/charsets` | `createCharset` | Settings → Split-Flap |
 | | | `DELETE /api/splitflap/charsets/{name}` | `deleteCharset` | Settings → Split-Flap |
-| | | `POST /api/splitflap/calibrate` | `runCalibration` | Settings → Split-Flap |
+| | | `POST /api/splitflap/calibrate` | `runCalibration` | `views/settings/useSplitFlapLive.ts` |
 | `system.ts` | `system.py` | `GET /api/system/info` | `fetchSystemInfo` | Settings → Overview, Backend, System |
 | | | `POST /api/git-pull` | `pullLatestCode` | `App.tsx` |
 | | | `POST /api/update-db` | `startAircraftDbUpdate` | `lib/useAircraftDbUpdate.ts` |
@@ -47,4 +47,4 @@ Each module here matches one router in `monitor-service/controller/routes/`. Eve
 
 ## Endpoints the service has not built yet
 
-An endpoint marked `TODO: implement` on the service side still answers. One that returns data answers with an empty value of its model: `[]`, zero counts, or null fields. The page then shows its empty state. An action, file or image answers `501` with a sentence such as "The monitor service does not run display tests yet." `client.ts` turns that sentence into the error dialog's message. Images treat a 501 like any failed load.
+There are none at the moment. The convention stays for the next one added to the contract ahead of its implementation: an endpoint marked `TODO: implement` on the service side still answers. One that returns data answers with an empty value of its model: `[]`, zero counts, or null fields. The page then shows its empty state. An action, file or image answers `501` with a sentence such as "The monitor service does not run display tests yet." `client.ts` turns that sentence into the error dialog's message. Images treat a 501 like any failed load.

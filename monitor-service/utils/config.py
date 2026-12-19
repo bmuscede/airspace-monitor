@@ -17,6 +17,11 @@ KEY_SEPARATOR = "."
 # Tells "there is no such key" apart from "the value stored there is None".
 _MISSING = object()
 
+# Objects whose entries are named by the user rather than defined by the
+# service. The defaults only seed these on a first run: once the file has one,
+# it is taken whole, so an entry removed from it stays removed.
+WHOLE_OBJECTS = ("splitflap.charsets",)
+
 
 def _keyParts(key: str):
     """
@@ -266,6 +271,8 @@ class ConfigManager:
             return _copied(value)
         if default is not None:
             return default
+        if not self._defaultsCover(key):
+            return None
         value = self._lookup(self.defaultConfig, key)
         return _copied(value) if value is not _MISSING else None
 
@@ -296,10 +303,30 @@ class ConfigManager:
 
         container[parts[-1]] = copy.deepcopy(value) if isinstance(value, (dict, list)) else value
 
+    def Delete(self, key: str) -> bool:
+        """
+        Removes a key from the active config. True if there was something to
+        remove. Call SaveConfig() afterwards to persist.
+
+        A key the defaults also define comes back from them, through Get()
+        straight away and through the merge on the next start, except inside
+        the WHOLE_OBJECTS, where removing an entry is how it is deleted.
+        """
+        parts = _keyParts(key)
+        if not parts:
+            return False
+        container = self._config
+        for part in parts[:-1]:
+            container = container.get(part)
+            if not isinstance(container, dict):
+                return False
+        return container.pop(parts[-1], _MISSING) is not _MISSING
+
     def Has(self, key: str) -> bool:
         """True when the key exists in the active config or in the defaults."""
-        return (self._lookup(self._config, key) is not _MISSING
-                or self._lookup(self.defaultConfig, key) is not _MISSING)
+        if self._lookup(self._config, key) is not _MISSING:
+            return True
+        return self._defaultsCover(key) and self._lookup(self.defaultConfig, key) is not _MISSING
 
     def GetAll(self):
         """Returns a copy of the full configuration dictionary."""
@@ -439,23 +466,36 @@ network={{
         return current
 
     @classmethod
-    def _mergeWithDefaults(cls, defaults: dict, loaded: dict) -> dict:
+    def _mergeWithDefaults(cls, defaults: dict, loaded: dict, prefix: str = "") -> dict:
         """
         Overlays the config file on the defaults, object by object.
 
         A shallow update would drop every new key inside a nested object the
         file happens to carry an older copy of (a config written before
         "splitflap.calibration" existed would hide it entirely), so nested
-        objects are merged rather than replaced. Lists and scalars are taken
-        from the file as-is.
+        objects are merged rather than replaced. Lists, scalars and the
+        WHOLE_OBJECTS are taken from the file as-is.
         """
         merged = copy.deepcopy(defaults)
         for key, value in loaded.items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key] = cls._mergeWithDefaults(merged[key], value)
+            path = f"{prefix}{key}"
+            if (isinstance(value, dict) and isinstance(merged.get(key), dict)
+                    and path not in WHOLE_OBJECTS):
+                merged[key] = cls._mergeWithDefaults(merged[key], value, path + KEY_SEPARATOR)
             else:
                 merged[key] = copy.deepcopy(value)
         return merged
+
+    def _defaultsCover(self, key: str) -> bool:
+        """
+        Whether a key missing from the active config may fall back to the
+        defaults: not inside a WHOLE_OBJECT the config already has, where a
+        missing entry was removed on purpose.
+        """
+        for whole in WHOLE_OBJECTS:
+            if key.startswith(whole + KEY_SEPARATOR) and self._lookup(self._config, whole) is not _MISSING:
+                return False
+        return True
 
     def _readFromDisk(self):
         """Reads the JSON config file from disk."""

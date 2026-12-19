@@ -13,6 +13,23 @@ router = APIRouter(prefix="/api", tags=["config"])
 logger = GetLogger("API")
 
 
+# Split-flap keys read once, when the driver is built. Saving one rebuilds the
+# driver, so a change to the flaps applies without a restart. The rest of the
+# splitflap section (page_seconds, calibration) is read as it is used.
+SPLITFLAP_DRIVER_KEYS = (
+    "splitflap.enabled",
+    "splitflap.port",
+    "splitflap.rows",
+    "splitflap.channels",
+    "splitflap.charsets",
+    "splitflap.auto_rehome",
+)
+
+
+def rebuilds_splitflap(key: str) -> bool:
+    return any(key == prefix or key.startswith(prefix + ".") for prefix in SPLITFLAP_DRIVER_KEYS)
+
+
 # Keys whose value is normalised or refused before it is stored. Each takes the
 # sent value and returns the one to store, or raises ValueError with a
 # sentence for the dashboard. Every other key is stored as sent.
@@ -87,4 +104,8 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
 
     # Persist the updated config to disk.
     success = controller.configManager.SaveConfig()
+
+    if any(rebuilds_splitflap(key) for key in changes):
+        controller.ReconfigureSplitFlap()
+
     return {"status": "saved" if success else "error", "ignored": ignored}

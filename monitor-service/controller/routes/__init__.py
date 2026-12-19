@@ -19,9 +19,11 @@ endpoints the same way:
 Request and response models live in controller/schemas/, one module per
 area. Routes reach the running Controller through `ControllerDep` (deps.py).
 
-An endpoint marked "TODO: implement" is part of the contract but not built:
-one that returns data answers an empty value of its model, and an action,
-file or image answers 501 through `not_implemented()`.
+Every endpoint here is built. One added to the contract ahead of its
+implementation is marked "TODO: implement" until it is: if it returns data it
+answers an empty value of its model, and an action, file or image answers 501
+through `not_implemented()`, which the dashboard shows as "not in the service
+yet".
 """
 from controller.routes import config, history, live, logs, maps, network, reference, splitflap, system
 

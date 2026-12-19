@@ -18,9 +18,14 @@ import { asRecord, readPath } from './config';
  *
  * What cannot be written from here: the service's ConfigManager only accepts
  * keys it already defines, so a character set it has never heard of is dropped
- * and reported as `ignored`. Adding and removing sets, the per-set fallback
- * flap, and all of quiet hours are therefore read-only or stubbed in the UI
- * rather than quietly failing on save.
+ * and reported as `ignored`. Adding and removing a set therefore go through
+ * POST and DELETE /api/splitflap/charsets instead, straight away, and this
+ * module only ever writes the flaps of sets the service already has. The
+ * per-set fallback flap and quiet hours have no keys yet and stay stubbed in
+ * the UI rather than quietly failing on save.
+ *
+ * Saving any of these settings rebuilds the service's split-flap driver, so
+ * they apply without a restart.
  */
 
 /** "Flap option 1" in the firmware's config.h, as splitflap/config.py has it. */

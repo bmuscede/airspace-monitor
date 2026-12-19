@@ -285,16 +285,28 @@ export interface VisibleNetwork {
 // ------------------------------------------------------------ Split-Flap
 // controller/schemas/splitflap.py
 
+/** How a calibration ended. */
+export interface CalibrationResult {
+    finished_at: number;
+    saved: boolean;
+    /** Why it was not saved, as a sentence; null when it was. */
+    reason: string | null;
+}
+
 /** What the display is doing now, as opposed to how it is configured. */
 export interface SplitFlapState {
-    /** null until the service has tried to open the port. */
+    /** null while the service is not driving the display (off, or development mode). */
     connected: boolean | null;
     /** The port the service settled on, auto-detected or configured. */
     port: string | null;
     firmware: string | null;
     last_write_at: number | null;
-    /** The flap tokens showing, row by row, or null when unknown. */
+    /** The flap tokens the modules report, row by row, or null when unknown. */
     showing: string[][] | null;
+    /** True while the modules are being calibrated. */
+    calibrating: boolean;
+    /** The last calibration since the service started, or null. */
+    last_calibration: CalibrationResult | null;
 }
 
 export interface SerialPort {
@@ -302,15 +314,26 @@ export interface SerialPort {
     description: string | null;
 }
 
-export type ModuleState = 'homed' | 'rehomed' | 'gave_up' | 'unknown';
+/**
+ * homed: found home and needed no help since. rehomed: re-homed automatically
+ * at least once. homing: looking for home now. gave_up: still lost after the
+ * allowed re-homes. fault: sensor error, panic or disabled. unknown: no report.
+ */
+export type ModuleState = 'homed' | 'rehomed' | 'homing' | 'gave_up' | 'fault' | 'unknown';
 
 export interface ModuleHealth {
     /** Position in flap order: 0 is the leftmost of the top row. */
     index: number;
     channel: number;
     state: ModuleState;
+    /** Automatic re-homes since the service started. */
     rehome_count: number;
     last_rehome_at: number | null;
 }
 
 export type DisplayTest = { test: 'rehome' } | { test: 'cycle' } | { test: 'text'; text: string };
+
+export interface DisplayTestResult {
+    /** Flaps the text asked for that no module at that position carries. */
+    missing: string[];
+}

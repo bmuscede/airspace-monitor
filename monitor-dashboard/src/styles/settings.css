@@ -27,6 +27,8 @@
     color: var(--ink);
   }
   .ax-flaps__tile--empty { color: var(--ink-disabled); }
+  /* A logo flap is one flap: its code is drawn small enough to stay inside the tile. */
+  .ax-flaps__tile--symbol { color: var(--signal); overflow: hidden; }
   .ax-flaprow { padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
   .ax-flaprow__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
   .ax-flaprow__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--space-2); }

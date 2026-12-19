@@ -1,10 +1,12 @@
 """
-The endpoints the dashboard calls that are part of the contract but not built.
+Requests the API contract rules out are refused with a 422 before any route
+does work: malformed codes and dates, values out of range, and bodies that do
+not match their model.
 
-Until each is implemented, a read answers 200 with an empty value of its
-model, so the page renders its empty state, and an action, file or image
-answers 501 with a sentence the dashboard's error dialog shows. Each later
-change that builds one of these replaces its case here with real tests.
+Every endpoint the dashboard calls is built now. One added to the contract
+before it is, answers as controller/routes/__init__.py describes (an empty
+value for a read, `not_implemented()` for an action), and gets its case here
+until then.
 """
 import pytest
 from fastapi.testclient import TestClient
@@ -15,37 +17,6 @@ from controller import api
 @pytest.fixture
 def client():
     return TestClient(api.app)
-
-
-EMPTY_READS = [
-    ("/api/splitflap/state", {"connected": None, "port": None, "firmware": None, "last_write_at": None, "showing": None}),
-    ("/api/splitflap/ports", []),
-    ("/api/splitflap/modules", []),
-]
-
-
-@pytest.mark.parametrize("path,expected", EMPTY_READS)
-def test_unbuilt_reads_answer_an_empty_value(client, path, expected):
-    response = client.get(path)
-    assert response.status_code == 200
-    assert response.json() == expected
-
-
-UNBUILT_ACTIONS = [
-    ("POST", "/api/splitflap/test", {"test": "rehome"}),
-    ("POST", "/api/splitflap/charsets", {"name": "logos", "flaps": [" ", "ACA"]}),
-    ("DELETE", "/api/splitflap/charsets/logos", None),
-    ("POST", "/api/splitflap/calibrate", None),
-]
-
-
-@pytest.mark.parametrize("method,path,body", UNBUILT_ACTIONS)
-def test_unbuilt_actions_answer_501_with_a_sentence(client, method, path, body):
-    response = client.request(method, path, json=body)
-    assert response.status_code == 501
-    detail = response.json()["detail"]
-    assert detail.startswith("The monitor service does not ")
-    assert detail.endswith(" yet.")
 
 
 @pytest.mark.parametrize("method,path,body", [

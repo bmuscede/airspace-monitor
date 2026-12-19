@@ -2,12 +2,13 @@ import itertools
 import re
 import threading
 import time
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from display.base_display import Display
 from models import UNKNOWN, Aircraft, StateInformation, WeatherForecast
 from splitflap.config import SplitFlapConfig, parse_tokens, token_label
 from splitflap.driver import SplitFlapDriver
+from splitflap.protocol import ModuleState
 from utils.config import SecondsSetting
 from utils.logs import GetLogger
 
@@ -41,6 +42,15 @@ def _split_callsign(flight: str) -> Tuple[str, str]:
     match = re.fullmatch(r"([A-Z]{3})(\d[A-Z0-9]*)", flight)
     return (match.group(1), match.group(2)) if match else ("", "")
 
+# How long a test from the dashboard stays on the flaps before the hardware
+# loop takes them back, in seconds. Long enough to walk over and look.
+TEST_HOLD_SECONDS = {"rehome": 30.0, "cycle": 30.0, "text": 60.0}
+
+
+class SplitFlapUnavailable(Exception):
+    """The display cannot do that now: it is off, or busy calibrating. The message says which."""
+
+
 def _layout_text(tokens: Sequence[Optional[str]]) -> str:
     """The token list as it reads on the flaps, for the log."""
     return "".join(" " if token is None else token_label(token) if len(token) > 1 else token
@@ -68,10 +78,20 @@ class SplitFlapDisplay(Display):
         self.logger = GetLogger("SplitFlap")
         self._configManager = configManager
 
+        self._port = port
         self._driver: Optional[SplitFlapDriver] = None
         self._rows: List[Tuple[int, int]] = []
         self._last_tokens: Optional[List[Optional[str]]] = None
+        self._last_write_at: Optional[float] = None
         self._warned: set = set()
+
+        # Guards the driver and what is written to it: the hardware loop, the
+        # dashboard's tests and Reconfigure() all go through it. Held briefly;
+        # nothing waits on the hardware while holding it.
+        self._lock = threading.RLock()
+        # One rebuild at a time, and one calibration at a time.
+        self._reconfigure_lock = threading.Lock()
+        self._calibration_lock = threading.Lock()
         
         # Paging through an aircraft's details: which aircraft the pages belong
         # to and when its first page went up. Monotonic, so a clock change
@@ -85,7 +105,22 @@ class SplitFlapDisplay(Display):
         self._calibrating = threading.Event()
         self._stop = threading.Event()
 
-        if not configManager.Get("splitflap.enabled", False):
+        # Until when (monotonic) a test from the dashboard keeps the flaps
+        # from the hardware loop.
+        self._hold_until = 0.0
+
+        # How the last calibration this run ended, for the dashboard:
+        # {"finished_at": time.time(), "saved": bool, "reason": str or None}.
+        self._last_calibration: Optional[Dict[str, object]] = None
+
+        self._open()
+
+    def _open(self) -> None:
+        """
+        Builds the driver from the config as it stands now. Leaves it None,
+        with the reason in the log, when the display is off or misconfigured.
+        """
+        if not self._configManager.Get("splitflap.enabled", False):
             self.logger.info("Split-flap display is disabled in the config; nothing will be written to it.")
             return
 
@@ -98,18 +133,41 @@ class SplitFlapDisplay(Display):
             return
 
         try:
-            self._driver = SplitFlapDriver(config, port=port).open()
+            driver = SplitFlapDriver(config, port=self._port).open()
         except RuntimeError as e:
             # No pyserial, so there is nothing to talk to the display with.
             self.logger.error(f"The split-flap display is off: {e}")
             return
 
+        with self._lock:
+            self._driver = driver
         self.logger.info(f"Split-flap display driver initialized ({len(config.positions)} flaps "
                          f"in {len(self._rows)} row(s)).")
 
         # Firmware checks and calibration need the connection, which can take a
         # while to come up — or never come up. Keep that off the caller's thread.
-        threading.Thread(target=self._bringUp, name="splitflap-bringup", daemon=True).start()
+        threading.Thread(target=self._bringUp, args=(driver,), name="splitflap-bringup", daemon=True).start()
+
+    def Reconfigure(self) -> None:
+        """
+        Closes the driver and builds it again from the config, so a saved
+        change to the flaps, rows, sets, port or switch applies without a
+        restart. A calibration under way on the old driver is abandoned; the
+        new one calibrates on bring-up if the config says it still needs to.
+        """
+        with self._reconfigure_lock:
+            if self._stop.is_set():
+                return
+            with self._lock:
+                old, self._driver = self._driver, None
+                self._rows = []
+                self._last_tokens = None
+                self._hold_until = 0.0
+            if old is not None:
+                old.close()
+                self.logger.info("Split-flap driver closed to apply new settings.")
+            self._warned.clear()
+            self._open()
 
     # ---- the Display interface ---------------------------------------------------------------
 
@@ -117,7 +175,8 @@ class SplitFlapDisplay(Display):
         """Displays a 'no flights overhead' message on the split-flap."""
         # The next aircraft starts again from its first page.
         self._page_hex = None
-        self._write(self._idleLayouts(state_info, forecast_data))
+        with self._lock:
+            self._write(self._idleLayouts(state_info, forecast_data))
 
     def write_flight_data(self, aircraft: Aircraft):
         """
@@ -128,10 +187,11 @@ class SplitFlapDisplay(Display):
         show. Which aircraft that is changes at the gate's pace; turning the
         page is this display's own business and runs on splitflap.page_seconds.
         """
-        if self._driver is None:
-            return
-        pages = self._flightPages(aircraft)
-        self._write(pages[self._pageIndex(aircraft.hex, len(pages))])
+        with self._lock:
+            if self._driver is None:
+                return
+            pages = self._flightPages(aircraft)
+            self._write(pages[self._pageIndex(aircraft.hex, len(pages))])
 
     # ---- calibration -------------------------------------------------------------------------
 
@@ -154,51 +214,180 @@ class SplitFlapDisplay(Display):
         ever saved an offset. A failed attempt leaves the flag alone, so the
         next start tries again.
         """
-        if self._driver is None:
+        driver = self._driver
+        if driver is None:
             return False
         if self.IsCalibrated() and not force:
             self.logger.debug("Split-flap is already calibrated; not calibrating again.")
             return True
+        if not self._calibration_lock.acquire(blocking=False):
+            self.logger.info("A calibration is already running; not starting another.")
+            return False
 
         self.logger.info("Calibrating the split-flap display...")
         self._calibrating.set()
+        reason: Optional[str] = None
         try:
-            self._driver.rehome()
-            if not self._driver.wait_until_idle(timeout=self.HOMING_TIMEOUT_S):
-                self.logger.error("The modules did not finish homing in time; calibration abandoned.")
-                return False
-
-            faults = self._driver.status().faults
-            if faults:
-                self.logger.error("Not saving a calibration while the display has faults: " + "; ".join(faults))
-                return False
-
-            saved, reply = self._saveCalibration()
-            if not saved:
-                self.logger.error(f"The firmware would not save the offsets: {reply}")
-                return False
+            driver.rehome()
+            if not driver.wait_until_idle(timeout=self.HOMING_TIMEOUT_S):
+                reason = "The modules did not finish homing in time."
+            else:
+                faults = driver.status().faults
+                if faults:
+                    reason = "The display has faults: " + "; ".join(faults) + "."
+                else:
+                    saved, reply = self._saveCalibration(driver)
+                    if not saved:
+                        reason = f"The firmware would not save the offsets: {reply}."
+            if reason is None:
+                self._configManager.Set("splitflap.calibration.calibrated", True)
+                self._configManager.Set("splitflap.calibration.calibrated_at", time.time())
+                self._configManager.SaveConfig()
         except Exception as e:
-            self.logger.error(f"Calibration failed: {e}")
-            return False
+            reason = f"Calibration failed: {e}."
         finally:
+            self._last_calibration = {"finished_at": time.time(), "saved": reason is None, "reason": reason}
             self._calibrating.clear()
+            self._calibration_lock.release()
             # Anything the controller asked for while we had the modules was
             # dropped, so make the next push write it again.
             self._last_tokens = None
 
-        self._configManager.Set("splitflap.calibration.calibrated", True)
-        self._configManager.Set("splitflap.calibration.calibrated_at", time.time())
-        self._configManager.SaveConfig()
+        if reason is not None:
+            self.logger.error(f"Calibration not saved. {reason}")
+            return False
         self.logger.info("Calibration saved to the display's flash.")
         return True
+
+    def StartCalibration(self) -> None:
+        """
+        Calibrates again on a thread of its own, for the dashboard: it takes
+        the modules through a full homing pass, which outlasts any request.
+        Raises SplitFlapUnavailable when the display is off or already busy.
+        """
+        if self._driver is None:
+            raise SplitFlapUnavailable("The split-flap display is off, so there is nothing to calibrate.")
+        if self._calibrating.is_set():
+            raise SplitFlapUnavailable("The split-flap display is already calibrating.")
+        threading.Thread(target=self.Calibrate, kwargs={"force": True},
+                         name="splitflap-calibrate", daemon=True).start()
 
     def Close(self) -> None:
         """Releases the serial port. Safe to call more than once."""
         self._stop.set()
-        display, self._driver = self._driver, None
+        with self._lock:
+            display, self._driver = self._driver, None
         if display is not None:
             display.close()
             self.logger.info("Split-flap display closed.")
+
+    # ---- the live side, for the dashboard ----------------------------------------------------
+
+    @property
+    def calibrating(self) -> bool:
+        return self._calibrating.is_set()
+
+    def State(self) -> Dict[str, object]:
+        """
+        What the display is doing now: connection, port, firmware, when it
+        was last written to, the flaps the modules report, row by row, and
+        how calibration is going. Only the calibration fields are known while
+        the display is off.
+        """
+        with self._lock:
+            driver = self._driver
+            rows = list(self._rows)
+            last_write_at = self._last_write_at
+        state: Dict[str, object] = {
+            "connected": None, "port": None, "firmware": None,
+            "last_write_at": last_write_at, "showing": None,
+            "calibrating": self.calibrating,
+            "last_calibration": self._last_calibration,
+        }
+        if driver is None:
+            return state
+
+        status = driver.status()
+        state["connected"] = status.connected
+        state["port"] = driver.port
+        firmware = status.firmware
+        if firmware is not None and (firmware.git_hash or firmware.build_date):
+            state["firmware"] = " ".join(part for part in (firmware.git_hash, firmware.build_date) if part)
+
+        # What the modules say they show, which is the truth even mid-test.
+        # Unknown while disconnected: the last report may be long stale.
+        modules = status.positions
+        if status.connected and len(modules) == driver.num_positions:
+            tokens = [m.token if m.token is not None else " " for m in modules]
+            state["showing"] = [tokens[start:start + length] for start, length in rows]
+        return state
+
+    def ModuleHealth(self) -> List[Dict[str, object]]:
+        """Per configured module, in flap order: homed, re-homed, gave up, and so on."""
+        driver = self._driver
+        if driver is None:
+            return []
+        health = []
+        for module in driver.module_health():
+            if module.gave_up:
+                state = "gave_up"
+            elif module.state is ModuleState.NORMAL:
+                state = "rehomed" if module.rehome_count else "homed"
+            elif module.state is ModuleState.LOOK_FOR_HOME:
+                state = "homing"
+            elif module.state in (ModuleState.SENSOR_ERROR, ModuleState.PANIC, ModuleState.DISABLED):
+                state = "fault"
+            else:
+                state = "unknown"
+            health.append({
+                "index": module.position,
+                "channel": module.channel,
+                "state": state,
+                "rehome_count": module.rehome_count,
+                "last_rehome_at": module.last_rehome_at,
+            })
+        return health
+
+    def RunTest(self, test: str, text: Optional[str] = None) -> List[str]:
+        """
+        Runs one of the dashboard's tests: "rehome" every module, "cycle"
+        every flap (a full turn back to where it stands), or show "text" from
+        the leftmost flap of the top row. The result stays up for
+        TEST_HOLD_SECONDS before the hardware loop takes the flaps back.
+
+        Returns the tokens the text asked for that no flap carries. Raises
+        SplitFlapUnavailable when the display is off or calibrating, and
+        ValueError for text that does not parse (an unclosed brace).
+        """
+        tokens = parse_tokens(text or "") if test == "text" else None
+        with self._lock:
+            driver = self._driver
+            if driver is None:
+                raise SplitFlapUnavailable("The split-flap display is off, so there is nothing to test.")
+            if self._calibrating.is_set():
+                raise SplitFlapUnavailable("The split-flap display is calibrating. Try again when it finishes.")
+
+            missing: List[str] = []
+            if test == "rehome":
+                driver.rehome()
+            elif test == "cycle":
+                current = [m.token for m in driver.status().positions]
+                if len(current) != driver.num_positions:
+                    current = list(self._last_tokens or [" "] * driver.num_positions)
+                driver.show(current, force_rotation=True)
+            elif test == "text":
+                missing = driver.show(tokens, align="left")
+            else:
+                raise ValueError(f"unknown test {test!r}")
+
+            self._hold_until = self._clock() + TEST_HOLD_SECONDS[test]
+            # Whatever was up before the test is no longer on the flaps, so the
+            # loop writes it again once the hold is over.
+            self._last_tokens = None
+            self._last_write_at = time.time()
+        self.logger.info(f"Split-flap test from the dashboard: {test}"
+                         + (f" [{_layout_text(tokens)}]" if tokens else ""))
+        return missing
 
     # ---- configuration -----------------------------------------------------------------------
 
@@ -231,6 +420,9 @@ class SplitFlapDisplay(Display):
         if self._calibrating.is_set():
             self.logger.debug("Calibrating, so this update was dropped.")
             return
+        if self._clock() < self._hold_until:
+            # A test from the dashboard is up; leave it for the hold.
+            return
 
         tokens: Optional[List[Optional[str]]] = None
         problems: List[str] = []
@@ -255,6 +447,7 @@ class SplitFlapDisplay(Display):
         self._last_tokens = tokens
         # Already one token per position, so the driver has no padding to do.
         self._driver.show(tokens)
+        self._last_write_at = time.time()
         self.logger.info(f"Split-flap showing: [{_layout_text(tokens)}]")
 
     def _place(self, lines: Sequence[str], align: str = "center") -> Tuple[List[Optional[str]], List[str]]:
@@ -388,18 +581,18 @@ class SplitFlapDisplay(Display):
 
     # ---- bring-up ----------------------------------------------------------------------------
 
-    def _bringUp(self) -> None:
+    def _bringUp(self, display: SplitFlapDriver) -> None:
         """
         Waits for the controller, reports what the firmware says, calibrates if
-        it never has been, and then lets the hardware loop draw.
+        it never has been, and then lets the hardware loop draw. Gives up
+        quietly once `display` is no longer the driver in use (Reconfigure).
         """
-        display = self._driver
-        while display is not None and not self._stop.is_set():
+        while self._driver is display and not self._stop.is_set():
             if display.wait_connected(timeout=self.CONNECT_TIMEOUT_S):
                 break
             self._warnOnce("connect", "Still waiting for the split-flap controller. Check the USB cable, and that "
                                       "nothing else (web app, serial monitor) has the port open.")
-        if self._stop.is_set() or self._driver is None:
+        if self._stop.is_set() or self._driver is not display:
             return
 
         firmware = display.wait_firmware(3.0)
@@ -411,7 +604,7 @@ class SplitFlapDisplay(Display):
 
         self.Calibrate()
 
-    def _saveCalibration(self) -> Tuple[bool, str]:
+    def _saveCalibration(self, driver: SplitFlapDriver) -> Tuple[bool, str]:
         """
         Asks the firmware to write every module's offset to its flash and waits
         for it to say whether it did. It answers with a log line, not an ack.
@@ -424,9 +617,9 @@ class SplitFlapDisplay(Display):
                 replies.append(message)
                 answered.set()
 
-        remove = self._driver.add_log_listener(on_log)
+        remove = driver.add_log_listener(on_log)
         try:
-            self._driver.save_calibration()
+            driver.save_calibration()
             answered.wait(self.SAVE_TIMEOUT_S)
         finally:
             remove()

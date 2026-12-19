@@ -19,6 +19,9 @@ log = GetLogger("SplitFlap.Config")
 # charset when the config file doesn't describe one.
 LEGACY_40_FLAPS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,'"
 
+# The set every flap uses unless the config says otherwise. Always exists.
+DEFAULT_CHARSET = "default"
+
 # Tells "no fallback flap" apart from "work the fallback out yourself".
 _DEFAULT = object()
 
@@ -203,8 +206,8 @@ class SplitFlapConfig:
             if "fallback" in spec:
                 kwargs["fallback"] = spec["fallback"]
             charsets[name] = SplitFlapCharset(name, spec["flaps"], spec.get("aliases"), **kwargs)
-        if "default" not in charsets:
-            charsets["default"] = SplitFlapCharset("default", LEGACY_40_FLAPS)
+        if DEFAULT_CHARSET not in charsets:
+            charsets[DEFAULT_CHARSET] = SplitFlapCharset(DEFAULT_CHARSET, LEGACY_40_FLAPS)
 
         raw_positions = data.get("positions")
         if not isinstance(raw_positions, list):
@@ -213,7 +216,7 @@ class SplitFlapConfig:
         for i, entry in enumerate(raw_positions):
             if isinstance(entry, int):
                 entry = {"channel": entry}
-            charset_name = entry.get("charset", "default")
+            charset_name = entry.get("charset", DEFAULT_CHARSET)
             if charset_name not in charsets:
                 raise ValueError(f"position {i}: unknown charset {charset_name!r}")
             positions.append(SplitFlapPosition(int(entry["channel"]), charsets[charset_name]))

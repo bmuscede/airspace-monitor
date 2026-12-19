@@ -51,6 +51,18 @@ KNOWN_USB_IDS = {
     (0x1A86, 0x55D4),  # QinHeng CH9102
 }
 
+@dataclass(frozen=True)
+class ModuleHealthInfo:
+    """One configured module's recovery history, for the dashboard."""
+    position: int
+    channel: int
+    state: ModuleState
+    # Automatic re-homes since the driver opened; a manual rehome() is not counted.
+    rehome_count: int
+    last_rehome_at: Optional[float]        # time.time() of the last automatic re-home
+    gave_up: bool
+
+
 class _Kind(enum.Enum):
     CONFIG = 1           # A configuration message.
     COMMAND = 2          # A command to change flaps.
@@ -115,8 +127,11 @@ class SplitFlapDriver:
         self._last_poke = 0.0
         self._flap_count_checked = False
 
-        # Automatic re-home bookkeeping.
+        # Automatic re-home bookkeeping. The times are monotonic and only kept for the rate
+        # limit's window; the counts and wall-clock times are the history the dashboard shows.
         self._rehome_times: Dict[int, Deque[float]] = collections.defaultdict(collections.deque)
+        self._rehome_count: Dict[int, int] = {}
+        self._rehome_last_at: Dict[int, float] = {}
         self._gave_up: set = set()
 
         self._listeners: List[Callable[[SplitFlapStatus], None]] = []
@@ -303,6 +318,31 @@ class SplitFlapDriver:
         ch = self._channel(position)
         with self._lock:
             return self._channels[ch] if ch < len(self._channels) else None
+
+    @property
+    def port(self) -> Optional[str]:
+        """The serial port in use: open, or else the one configured. None while auto-detecting."""
+        with self._ser_lock:
+            ser = self._ser
+        return getattr(ser, "port", None) or self._port_setting or None
+
+    def module_health(self) -> List[ModuleHealthInfo]:
+        """Every configured position, in display order, with its automatic re-home history."""
+        with self._lock:
+            modules = self._channels
+            health = []
+            for position, configured in enumerate(self.config.positions):
+                ch = configured.channel
+                state = modules[ch].state if ch < len(modules) else ModuleState.UNKNOWN
+                health.append(ModuleHealthInfo(
+                    position=position,
+                    channel=ch,
+                    state=state if self._connected else ModuleState.UNKNOWN,
+                    rehome_count=self._rehome_count.get(ch, 0),
+                    last_rehome_at=self._rehome_last_at.get(ch),
+                    gave_up=ch in self._gave_up,
+                ))
+            return health
 
     def flap_count_problems(self) -> List[str]:
         """Charsets whose length doesn't match the firmware's NUM_FLAPS."""
@@ -656,6 +696,8 @@ class SplitFlapDriver:
                           m.position, m.channel, len(times))
             return False
         times.append(now)
+        self._rehome_count[m.channel] = self._rehome_count.get(m.channel, 0) + 1
+        self._rehome_last_at[m.channel] = time.time()
         self._gave_up.discard(m.channel)
         log.warning("Position %d (channel %d) couldn't find home; re-homing (attempt %d of %d)",
                     m.position, m.channel, len(times), self.config.max_rehome_attempts)
