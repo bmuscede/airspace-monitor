@@ -2,9 +2,10 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from datetime import date as Date, datetime, timedelta
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
+from data.visits import live_contact_id, visit_kind
 from models import Contact, ContactClosed, TrackerEvent, UNKNOWN, operator_from_callsign
 from utils.logs import GetLogger
 
@@ -587,6 +588,125 @@ class HistoryStore:
         }
 
 
+    # --- Logbook and Timeline ---
+    #
+    # These take the tracker's open contacts as `live`, because a visit still
+    # in range has no row until it closes or the backstop flush writes it. A
+    # visit that has a row is shown with the live values and the row's id.
+    # `home` is the home airport's codes (data/visits.py home_codes), which
+    # decide each visit's kind.
+
+    def _kinds(self, home: FrozenSet[str]) -> sqlite3.Connection:
+        """This thread's reader, with visit_kind() bound to `home` for the next query."""
+        connection = self._reader()
+        connection.create_function(
+            "visit_kind", 4, lambda o, d, op, alt: visit_kind(o, d, op, alt, home), deterministic=True
+        )
+        return connection
+
+    def GetDays(self, count: int, live: Iterable[Contact] = (), now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """
+        Contacts and distinct aircraft for each of the last `count` local days,
+        oldest first, today last and counted so far. Days with nothing are
+        included, so the strip has no holes. Days already rolled up by
+        retention come from daily_stats.
+        """
+        today = datetime.fromtimestamp(time.time() if now is None else now).date()
+        days = [today - timedelta(days=offset) for offset in range(count - 1, -1, -1)]
+        start = _day_start(days[0])
+        connection = self._reader()
+
+        counts: Dict[str, List[int]] = {
+            row["day"]: [row["contacts"], row["aircraft"]]
+            for row in connection.execute(
+                f"""
+                SELECT {LOCAL_DAY % 'first_seen'} AS day, COUNT(*) AS contacts, COUNT(DISTINCT hex) AS aircraft
+                FROM contacts WHERE first_seen >= ? GROUP BY day
+                """,
+                (start,),
+            )
+        }
+        for row in connection.execute(
+            "SELECT day, contact_count, unique_aircraft FROM daily_stats WHERE day >= ?", (days[0].isoformat(),)
+        ):
+            counts.setdefault(row["day"], [row["contact_count"], row["unique_aircraft"]])
+
+        # Open visits with no row yet. Their days' distinct counts have to be
+        # taken again with them in, or an aircraft already seen that day would
+        # count twice.
+        unwritten = self._unwritten([c for c in live if c.first_seen >= start])
+        by_day: Dict[str, List[Contact]] = {}
+        for contact in unwritten:
+            by_day.setdefault(_local_date(contact.first_seen).isoformat(), []).append(contact)
+        for day, contacts in by_day.items():
+            day_start = _day_start(Date.fromisoformat(day))
+            hexes = {
+                row["hex"]
+                for row in connection.execute(
+                    "SELECT DISTINCT hex FROM contacts WHERE first_seen >= ? AND first_seen < ?",
+                    (day_start, _day_start(Date.fromisoformat(day) + timedelta(days=1))),
+                )
+            }
+            written = counts.get(day, [0, 0])[0]
+            counts[day] = [written + len(contacts), len(hexes | {c.hex for c in contacts})]
+
+        return [
+            {
+                "date": day.isoformat(),
+                "contact_count": counts.get(day.isoformat(), [0, 0])[0],
+                "aircraft_count": counts.get(day.isoformat(), [0, 0])[1],
+                # TODO: needs the service to record when it or the receiver was down.
+                "outage_from": None,
+            }
+            for day in days
+        ]
+
+    def GetDayContacts(self, day: Date, live: Iterable[Contact] = (),
+                       home: FrozenSet[str] = frozenset()) -> List[Dict[str, Any]]:
+        """Every visit that started on a local date, earliest first, open ones included."""
+        start, end = _day_start(day), _day_start(day + timedelta(days=1))
+        rows = [
+            _row_dict(row)
+            for row in self._kinds(home).execute(
+                f"SELECT {_CONTACT_FIELDS} FROM contacts WHERE first_seen >= ? AND first_seen < ? ORDER BY first_seen, id",
+                (start, end),
+            )
+        ]
+        rows = _merge_live(rows, [c for c in live if start <= c.first_seen < end], home)
+        rows.sort(key=lambda row: (row["first_seen"], row["id"]))
+        return rows
+
+    def GetAircraftVisits(self, hex_code: str, limit: int, live: Iterable[Contact] = (),
+                          home: FrozenSet[str] = frozenset()) -> Dict[str, Any]:
+        """One airframe's visits, newest first, and how many are held in all."""
+        hex_code = hex_code.lower()
+        connection = self._kinds(home)
+        total = connection.execute("SELECT COUNT(*) AS n FROM contacts WHERE hex = ?", (hex_code,)).fetchone()["n"]
+        rows = [
+            _row_dict(row)
+            for row in connection.execute(
+                f"SELECT {_CONTACT_FIELDS} FROM contacts WHERE hex = ? ORDER BY first_seen DESC, id DESC LIMIT ?",
+                (hex_code, limit),
+            )
+        ]
+        open_now = [c for c in live if c.hex == hex_code]
+        total += len(self._unwritten(open_now))
+        rows = _merge_live(rows, open_now, home)
+        rows.sort(key=lambda row: (row["first_seen"], row["id"]), reverse=True)
+        return {"hex": hex_code, "total": total, "visits": rows[:limit]}
+
+    def _unwritten(self, contacts: List[Contact]) -> List[Contact]:
+        """The open contacts with no row yet (the backstop flush writes the rest)."""
+        if not contacts:
+            return []
+        earliest = min(c.first_seen for c in contacts)
+        written: Set[Tuple[str, float]] = {
+            (row["hex"], row["first_seen"])
+            for row in self._reader().execute("SELECT hex, first_seen FROM contacts WHERE first_seen >= ?", (earliest,))
+        }
+        return [c for c in contacts if (c.hex, c.first_seen) not in written]
+
+
 # --- SQL and row helpers --------------------------------------------------
 
 _COLUMNS = (
@@ -685,3 +805,66 @@ def _range_start(range_key: str) -> Optional[float]:
     if range_key == "week":
         return _local_midnight() - 6 * 24 * 60 * 60
     return None
+
+
+# The fields of a HistoryContact, kind included. Needs visit_kind registered
+# on the connection (HistoryStore._kinds).
+_CONTACT_FIELDS = """
+    id, hex, flight, operator, registration, aircraft_type, origin, destination,
+    first_seen, last_seen, closest_nm, closest_bearing, min_altitude, max_altitude,
+    max_speed, closed, visit_kind(origin, destination, operator, max_altitude) AS kind
+"""
+
+
+def _row_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    contact = dict(row)
+    contact["closed"] = bool(contact["closed"])
+    return contact
+
+
+def _live_dict(contact: Contact, home: FrozenSet[str], row_id: Optional[int] = None) -> Dict[str, Any]:
+    """An open contact in the same shape as a row."""
+    flight = _nullable(contact.flight)
+    origin = _nullable(contact.origin)
+    destination = _nullable(contact.destination)
+    operator = operator_from_callsign(flight)
+    return {
+        "id": row_id if row_id is not None else live_contact_id(contact.hex, contact.first_seen),
+        "hex": contact.hex,
+        "flight": flight,
+        "operator": operator,
+        "registration": _nullable(contact.registration),
+        "aircraft_type": _nullable(contact.aircraft_type),
+        "origin": origin,
+        "destination": destination,
+        "first_seen": contact.first_seen,
+        "last_seen": contact.last_seen,
+        "closest_nm": contact.closest_nm,
+        "closest_bearing": contact.closest_bearing,
+        "min_altitude": contact.min_altitude,
+        "max_altitude": contact.max_altitude,
+        "max_speed": contact.max_speed,
+        "closed": False,
+        "kind": visit_kind(origin, destination, operator, contact.max_altitude, home),
+    }
+
+
+def _merge_live(rows: List[Dict[str, Any]], live: Iterable[Contact], home: FrozenSet[str]) -> List[Dict[str, Any]]:
+    """Rows with each open contact laid over its row (keeping the row's id) or added."""
+    index = {(row["hex"], row["first_seen"]): position for position, row in enumerate(rows)}
+    for contact in live:
+        position = index.get((contact.hex, contact.first_seen))
+        if position is None:
+            rows.append(_live_dict(contact, home))
+        else:
+            rows[position] = _live_dict(contact, home, row_id=rows[position]["id"])
+    return rows
+
+
+def _local_date(timestamp: float) -> Date:
+    return datetime.fromtimestamp(timestamp).date()
+
+
+def _day_start(day: Date) -> float:
+    """Local midnight at the start of `day`, as epoch seconds. Right across DST changes."""
+    return time.mktime(datetime(day.year, day.month, day.day).timetuple())

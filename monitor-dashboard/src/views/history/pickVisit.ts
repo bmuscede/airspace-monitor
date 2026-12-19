@@ -17,11 +17,20 @@ export function defaultVisit(contacts: readonly HistoryContact[], reference: Ref
     return contacts[contacts.length - 1] ?? null;
 }
 
+/**
+ * A visit's lasting identity: the airframe and when it was first heard. Its id
+ * is not one: a visit still in range has a stand-in id until its row is
+ * written, so a pick held by id would drop as soon as that happens.
+ */
+export function visitKey(contact: Pick<HistoryContact, 'hex' | 'first_seen'>): string {
+    return `${contact.hex}@${contact.first_seen}`;
+}
+
 /** Where a picked visit stands: picked on this day, closed on purpose, or not picked yet. */
 export interface VisitPick {
     date: string;
-    /** null: the card was closed. */
-    id: number | null;
+    /** visitKey() of the visit, or null when the card was closed. */
+    key: string | null;
 }
 
 /** The visit to show for `date`, honouring a pick made on that day. */
@@ -31,6 +40,6 @@ export function resolvePick(
     contacts: readonly HistoryContact[],
     fallback: () => HistoryContact | null
 ): HistoryContact | null {
-    if (pick && pick.date === date) return pick.id === null ? null : contacts.find(c => c.id === pick.id) ?? null;
+    if (pick && pick.date === date) return pick.key === null ? null : contacts.find(c => visitKey(c) === pick.key) ?? null;
     return fallback();
 }

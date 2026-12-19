@@ -13,7 +13,7 @@ import { useApi } from '../../lib/useApi';
 import { useElementSize } from '../../lib/useElementSize';
 import { useNow } from '../../lib/useNow';
 import { VISIT_KIND_GLYPH, VISIT_KIND_LABEL, VISIT_KINDS } from '../../lib/visitKind';
-import { defaultVisit, resolvePick } from './pickVisit';
+import { defaultVisit, resolvePick, visitKey } from './pickVisit';
 import type { VisitPick } from './pickVisit';
 import { useAircraftVisits } from './useAircraftVisits';
 
@@ -228,15 +228,15 @@ export default function TimelineView() {
                                                         const cut = span.start < windowStart ? 'start' : span.end > windowEnd || !contact.closed ? 'end' : 'none';
                                                         return (
                                                             <button
-                                                                key={contact.id}
+                                                                key={visitKey(contact)}
                                                                 type="button"
                                                                 className="ax-h-bar"
-                                                                aria-pressed={contact.id === selected?.id}
+                                                                aria-pressed={!!selected && visitKey(contact) === visitKey(selected)}
                                                                 data-cut={cut}
                                                                 style={{ left: pct(from - windowStart, width), width: pct(minutes, width) }}
                                                                 title={tip}
                                                                 aria-label={tip}
-                                                                onClick={() => setPick({ date, id: contact.id })}
+                                                                onClick={() => setPick({ date, key: visitKey(contact) })}
                                                             >
                                                                 {px >= 18 && (
                                                                     <span className="ax-h-bar__glyph" aria-hidden="true">
@@ -277,13 +277,13 @@ export default function TimelineView() {
                         {selected ? (
                             <>
                                 <FlightTicket
-                                    key={selected.id}
+                                    key={visitKey(selected)}
                                     variant="tall"
                                     label="Logged visit"
                                     routeComplete
                                     content={visitTicket(selected, reference, now, visits?.total ?? null)}
                                     closeTitle="Close the visit card"
-                                    onClose={() => setPick({ date, id: null })}
+                                    onClose={() => setPick({ date, key: null })}
                                 />
                                 <div>
                                     <p className="eyebrow ax-h-muted mt-6">Other Visits by This Aircraft</p>
@@ -304,12 +304,12 @@ export default function TimelineView() {
 
 function OtherVisits({ current, visits, now }: { current: HistoryContact; visits: readonly HistoryContact[] | null; now: number }) {
     if (visits === null) return <p className="helper ax-h-muted mt-4">Reading this aircraft's visits…</p>;
-    const others = visits.filter(visit => visit.id !== current.id).slice(0, OTHER_VISITS);
+    const others = visits.filter(visit => visitKey(visit) !== visitKey(current)).slice(0, OTHER_VISITS);
     if (others.length === 0) return <p className="helper ax-h-muted mt-4">This is the only visit on file for this aircraft.</p>;
     return (
         <ul className="ax-h-visits micro">
             {others.map(visit => (
-                <li key={visit.id}>
+                <li key={visitKey(visit)}>
                     <span>{formatWhen(visit.first_seen, now)}</span>
                     <span>{visit.origin && visit.destination ? `${visit.origin} → ${visit.destination}` : VISIT_KIND_LABEL[visit.kind]}</span>
                 </li>

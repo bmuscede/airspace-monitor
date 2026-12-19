@@ -219,6 +219,35 @@ invalidated on contact close — they must never become SQL queries on that path
 Because these now come from disk, **`total_seen` no longer resets to zero on
 every service restart.** That was the live user-visible bug this phase fixes.
 
+#### Logbook and Timeline queries
+
+`GetDays`, `GetDayContacts` and `GetAircraftVisits` back
+`/api/history/days`, `/api/history/days/{date}/contacts` and
+`/api/history/aircraft/{hex}`. Days are local and a visit belongs to the day it
+began. Each query also takes the tracker's open contacts, because a visit still
+in range has no row until it closes or the backstop flush writes it. A visit
+with a row is shown with the live values and the row's id. One without a row
+gets a stable negative id (`data/visits.py live_contact_id`) until it is
+written, so the dashboard picks visits by airframe and first-heard time rather
+than by id. Days rolled up by retention come from `daily_stats`. `outage_from`
+is always null for now, because nothing records when the service or receiver
+was down.
+
+**Visit kind** (`data/visits.py visit_kind`) is worked out per query, never
+stored, so changing the home airport re-labels history at once. Against the
+home airport's codes (its ICAO code, the code routes use for it, and, until
+that is known, the ICAO code without its leading C or K):
+
+| Kind | When |
+|---|---|
+| `local` | From home and back home, out and back to any one airport, or no route, no airline and never above 5,000 ft |
+| `arrival` | To home |
+| `departure` | From home |
+| `overflight` | Anything else, including every visit when no home airport is set |
+
+Stored rows get the same function as a SQLite function, registered for each
+query, so the Logbook and the Overview's totals cannot disagree.
+
 #### Retention
 
 Once per day, contacts older than `history.retention_days` (default 90) are
@@ -688,7 +717,10 @@ real tracker against a fake FlightAware client, so the order of idents, the
 backoff after errors and the reset between visits are checked without the
 network. `tests/test_flightaware.py` covers flight selection, the ICAO fallback
 and how HTTP outcomes map to `FOUND` / `NOT_FOUND` / `ERROR`.
-`tests/test_reference.py` covers the reference lookups, the store's
+`tests/test_history_days.py` covers visit kinds, home airport codes, the day
+strip (empty days, rolled-up days, open visits counted once) and the day and
+airframe queries with visits still in range. `tests/test_reference.py` covers
+the reference lookups, the store's
 write-only-what-changed policy and restart, the resolver's queue and backoff,
 operators from callsigns, setting aside an old database, and the reference
 endpoints.

@@ -18,6 +18,7 @@ from data.aircraft_database import AircraftDatabase, DEFAULT_DB_URL
 from data.flightaware import FlightAwareClient, LookupStatus, ReferenceLookup
 from data.history import HistoryStore
 from data.reference import ReferenceStore
+from data.visits import home_codes
 from data.openweathermap import OpenweathermapClient
 from display.dev_display import DevDisplay
 from utils.config import ConfigManager, SecondsSetting
@@ -455,6 +456,24 @@ class Controller:
         if result.status is LookupStatus.FOUND:
             self.referenceStore.NoteAirport(result.record)
         return result
+
+    def HomeCodes(self):
+        """Every code a contact might carry for the home airport (data/visits.py home_codes)."""
+        icao = self.configManager.Get("radar.home_airport", "")
+        airport = self.referenceStore.AirportByIcao(icao) if icao else None
+        return home_codes(icao, airport.code if airport else None)
+
+    def GetHistoryDays(self, count: int) -> list:
+        """Contacts and aircraft per local day for the last `count` days, oldest first."""
+        return self.history.GetDays(count, live=self.tracker.contacts)
+
+    def GetDayContacts(self, day) -> list:
+        """Every visit that started on a local date, open ones included."""
+        return self.history.GetDayContacts(day, live=self.tracker.contacts, home=self.HomeCodes())
+
+    def GetAircraftVisits(self, hex_code: str, limit: int) -> dict:
+        """One airframe's visits, newest first, with the total held."""
+        return self.history.GetAircraftVisits(hex_code, limit, live=self.tracker.contacts, home=self.HomeCodes())
 
     def GetHistoryStats(self, range_key: str = "today") -> dict:
         """Aggregate history stats for a time range, computed in SQL."""

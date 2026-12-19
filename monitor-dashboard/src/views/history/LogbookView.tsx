@@ -16,7 +16,7 @@ import { useApi } from '../../lib/useApi';
 import { useNow } from '../../lib/useNow';
 import { useToast } from '../../lib/toast';
 import { VISIT_KIND_ICON, VISIT_KIND_LABEL } from '../../lib/visitKind';
-import { defaultVisit, resolvePick } from './pickVisit';
+import { defaultVisit, resolvePick, visitKey } from './pickVisit';
 import type { VisitPick } from './pickVisit';
 import { useAircraftVisits } from './useAircraftVisits';
 
@@ -209,10 +209,10 @@ export default function LogbookView() {
                                                 <tbody>
                                                     {rows.map(contact => (
                                                         <LogbookRow
-                                                            key={contact.id}
+                                                            key={visitKey(contact)}
                                                             contact={contact}
-                                                            selected={contact.id === selected?.id}
-                                                            onPick={() => setPick({ date, id: contact.id })}
+                                                            selected={!!selected && visitKey(contact) === visitKey(selected)}
+                                                            onPick={() => setPick({ date, key: visitKey(contact) })}
                                                         />
                                                     ))}
                                                 </tbody>
@@ -242,13 +242,13 @@ export default function LogbookView() {
                         {selected && (
                             <div className="ax-h-visit">
                                 <FlightTicket
-                                    key={selected.id}
+                                    key={visitKey(selected)}
                                     variant="wide"
                                     label="Logged visit"
                                     routeComplete
                                     content={visitTicket(selected, reference, now, visits?.total ?? null)}
                                     closeTitle="Close the visit card"
-                                    onClose={() => setPick({ date, id: null })}
+                                    onClose={() => setPick({ date, key: null })}
                                 />
                             </div>
                         )}

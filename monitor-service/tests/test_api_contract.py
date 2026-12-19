@@ -18,9 +18,6 @@ def client():
 
 
 EMPTY_READS = [
-    ("/api/history/days", []),
-    ("/api/history/days/2026-12-17/contacts", []),
-    ("/api/history/aircraft/C05E2A", {"hex": "c05e2a", "total": 0, "visits": []}),
     ("/api/history/breakdown?range=7d", {
         "range": "7d", "contact_count": 0, "operators": [], "operator_count": 0,
         "types": [], "type_count": 0, "closeness": [], "routes": [],
@@ -101,4 +98,10 @@ def test_unbuilt_actions_answer_501_with_a_sentence(client, method, path, body):
     ("POST", "/api/splitflap/charsets", {"name": "empty", "flaps": []}),
 ])
 def test_requests_outside_the_contract_are_refused_before_any_work(client, method, path, body):
-    assert client.request(method, path, json=body).status_code == 422
+    # A controller with nothing on it: any route that got as far as using it
+    # would fail with a 500, not the 422 expected.
+    api.AttachController(object())
+    try:
+        assert client.request(method, path, json=body).status_code == 422
+    finally:
+        del api.app.state.controller

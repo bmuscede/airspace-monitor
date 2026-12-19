@@ -53,25 +53,30 @@ def get_history_stats(controller: ControllerDep, range: str = Query("today", pat
 # --- Logbook and Timeline ---------------------------------------------------
 
 @router.get("/days")
-def get_history_days(count: int = Query(14, ge=1, le=90)) -> List[HistoryDay]:
-    """Contacts and distinct aircraft per local day for the last `count` days, oldest first."""
-    # TODO: implement (empty until then).
-    return []
+def get_history_days(controller: ControllerDep, count: int = Query(14, ge=1, le=90)) -> List[HistoryDay]:
+    """
+    Contacts and distinct aircraft per local day for the last `count` days,
+    oldest first and today last, so far. Days with nothing are included.
+    """
+    return controller.GetHistoryDays(count)
 
 @router.get("/days/{date}/contacts")
-def get_day_contacts(date: Date = Path(description="Local date, YYYY-MM-DD.")) -> List[HistoryContact]:
-    """Every visit that started on a local date, earliest first, open ones included."""
-    # TODO: implement (empty until then).
-    return []
+def get_day_contacts(controller: ControllerDep, date: Date = Path(description="Local date, YYYY-MM-DD.")) -> List[HistoryContact]:
+    """
+    Every visit that started on a local date, earliest first. Visits still in
+    range are included with closed = false; one that has no row yet has a
+    negative id until it is written.
+    """
+    return controller.GetDayContacts(date)
 
 @router.get("/aircraft/{hex}")
 def get_aircraft_visits(
+    controller: ControllerDep,
     hex: str = Path(pattern=HEX_PATTERN),
     limit: int = Query(4, ge=1, le=50),
 ) -> AircraftVisits:
-    """One airframe's visits, newest first, with the total retained."""
-    # TODO: implement (empty until then).
-    return AircraftVisits(hex=hex.lower())
+    """One airframe's visits, newest first, with the total retained, the one in range now included."""
+    return controller.GetAircraftVisits(hex, limit)
 
 
 # --- Overview ---------------------------------------------------------------
