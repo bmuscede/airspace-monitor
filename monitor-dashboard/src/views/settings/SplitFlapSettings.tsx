@@ -26,6 +26,7 @@ import { useToast } from '../../lib/toast';
 import { numberValue, parseNumberInput } from '../../lib/forms';
 import {
     DEFAULT_CHARSET_NAME,
+    WEEKDAYS,
     addRow,
     charsetUsage,
     flapLabel,
@@ -35,6 +36,7 @@ import {
     removeRow,
     rowCharset,
     rowSpans,
+    setCharsetFallback,
     setCharsetFlaps,
     setModule,
     setRowCharset,
@@ -43,7 +45,7 @@ import {
     splitFlapWarnings,
     validateSplitFlap,
 } from '../../lib/splitflap';
-import type { SplitFlapConfig } from '../../types';
+import type { QuietHoursConfig, SplitFlapConfig, Weekday } from '../../types';
 import { SETTINGS_PAGES } from './pages';
 import { useSplitFlapLive } from './useSplitFlapLive';
 
@@ -71,6 +73,8 @@ const MODULE_STATE: Record<ModuleState, { shape: StatusState; text: string }> = 
     fault: { shape: 'fault', text: 'Fault' },
     unknown: { shape: 'unknown', text: 'Unknown' },
 };
+
+const NIGHT_LABEL: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 
 const TEST_TOAST: Record<DisplayTest['test'], string> = {
     rehome: 'Re-homing every module',
@@ -200,6 +204,10 @@ export default function SplitFlapSettings({
         onChange(previous => setCharsetFlaps(previous, active.name, [...active.flaps, ...parsed.tokens]));
         setBulkText('');
     };
+
+    const setQuiet = (patch: Partial<QuietHoursConfig>) =>
+        onChange(previous => ({ ...previous, quietHours: { ...previous.quietHours, ...patch } }));
+    const quiet = splitFlap.quietHours;
 
     const removeFlap = (index: number) => {
         if (!active) return;
@@ -648,18 +656,27 @@ export default function SplitFlapSettings({
 
                 {active && (
                     <FieldRow label="Fallback Flap" help={`Shown when text asks ${active.name} for something it does not carry.`}>
-                        {/* TODO: config key for a per-set fallback flap required; splitflap.charsets.<name>.fallback is not a key the service defines. */}
                         <Select
                             mono={false}
-                            disabled
-                            aria-label="Fallback flap"
-                            title="The service has no fallback key to write to yet."
+                            aria-label={`Fallback flap for ${active.name}`}
                             className="w-full max-w-[var(--field-width-md)]"
-                            value=""
+                            value={active.fallback ?? ''}
+                            onChange={event => {
+                                const value = event.target.value;
+                                onChange(previous => setCharsetFallback(previous, active.name, value === '' ? null : value));
+                            }}
                         >
-                            <option value="">{active.fallback === null ? 'Chosen by the service' : flapLabel(active.fallback)}</option>
+                            <option value="">Chosen by the Service</option>
+                            {[...new Set(active.flaps)].map(token => (
+                                <option key={token} value={token}>
+                                    {flapLabel(token)}
+                                </option>
+                            ))}
                         </Select>
-                        <Hint>Disabled: the service works the fallback out itself and has no config key for it.</Hint>
+                        <Hint>
+                            The service chooses the blank flap when the set has one; without one, the module stays where it is. Removing the
+                            chosen flap from the set hands the choice back to the service.
+                        </Hint>
                     </FieldRow>
                 )}
 
@@ -673,13 +690,76 @@ export default function SplitFlapSettings({
             <Panel
                 title="Quiet Hours"
                 icon={MoonStar}
-                description="The modules are audible from the next room. Inside the window the service would keep tracking and the dashboard would keep updating — only the flaps hold still."
+                meta="splitflap.quiet_hours.*"
+                description="The modules are audible from the next room. Inside the window the service keeps tracking and the dashboard keeps updating — only the flaps hold still."
             >
-                {/* TODO: config keys for quiet hours required: six new splitflap.quiet_hours.* keys, and a hardware cycle that honours the window. */}
-                <Notice stub>
-                    Quiet hours need six new <span className="code">splitflap.quiet_hours.*</span> config keys and a hardware cycle that
-                    honours the window. The service has neither, and saving them now would be dropped as ignored.
-                </Notice>
+                {live?.quiet && (
+                    <div className="mb-4">
+                        <Notice tone="info">{`Quiet now: the flaps hold still until ${savedSplitFlap.quietHours.end}.`}</Notice>
+                    </div>
+                )}
+                <FieldRow first align="center" label="Quiet Hours" help="Hold the flaps still every night in the window below.">
+                    <Switch label="Quiet hours" checked={quiet.enabled} onChange={enabled => setQuiet({ enabled })} />
+                </FieldRow>
+                <FieldRow label="Window" help="The Pi's local time, on the 24-hour clock. A window can run past midnight.">
+                    <div className="flex flex-wrap items-start gap-3">
+                        <TextField
+                            label="From"
+                            width="sm"
+                            inputMode="numeric"
+                            maxLength={5}
+                            placeholder="22:00"
+                            disabled={!quiet.enabled}
+                            value={quiet.start}
+                            error={errors.quietHours.start}
+                            onChange={event => setQuiet({ start: event.target.value })}
+                        />
+                        <TextField
+                            label="Until"
+                            width="sm"
+                            inputMode="numeric"
+                            maxLength={5}
+                            placeholder="07:00"
+                            disabled={!quiet.enabled}
+                            value={quiet.end}
+                            error={errors.quietHours.end}
+                            onChange={event => setQuiet({ end: event.target.value })}
+                        />
+                    </div>
+                </FieldRow>
+                <FieldRow label="Nights" help="A window belongs to the night it opens on: 22:00 Friday to 07:00 Saturday is Friday's.">
+                    <div role="group" aria-label="Nights quiet hours apply" className="am-seg am-seg--sm">
+                        {WEEKDAYS.map(day => {
+                            const on = quiet.days.includes(day);
+                            return (
+                                <button
+                                    key={day}
+                                    type="button"
+                                    aria-pressed={on}
+                                    disabled={!quiet.enabled}
+                                    className="am-seg__opt label"
+                                    onClick={() =>
+                                        setQuiet({ days: WEEKDAYS.filter(candidate => (candidate === day ? !on : quiet.days.includes(candidate))) })
+                                    }
+                                >
+                                    {NIGHT_LABEL[day]}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <Hint tone="fault">{errors.quietHours.days}</Hint>
+                </FieldRow>
+                <FieldRow
+                    align="center"
+                    label="Blank the Flaps"
+                    help="Turn every flap to blank as the window opens. Off leaves the last aircraft up all night."
+                >
+                    <Switch label="Blank the flaps" checked={quiet.blank} disabled={!quiet.enabled} onChange={blank => setQuiet({ blank })} />
+                </FieldRow>
+                <Hint>
+                    Tests from this page still run inside the window. Calibration, and the homing pass the firmware does when it powers up, are
+                    not held either.
+                </Hint>
             </Panel>
 
             <Panel title="Reliability" icon={RefreshCw} meta="splitflap.auto_rehome.*">
@@ -784,7 +864,7 @@ export default function SplitFlapSettings({
             </Panel>
 
             <p className="helper am-footnote">
-                Rows, channels, charsets, auto re-home, port, enabled and calibration all exist under{' '}
+                Rows, channels, charsets, fallbacks, auto re-home, quiet hours, port, enabled and calibration all exist under{' '}
                 <span className="code">splitflap</span> in the service config, written with dotted keys. A flap is saved as{' '}
                 <span className="code">{'{"channel": 0, "charset": "logos"}'}</span> in list order, and a set's flaps as a list, so a symbol
                 flap stays one flap.

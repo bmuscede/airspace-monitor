@@ -76,6 +76,43 @@ def AirportSetting(value) -> str:
     return code
 
 
+_TIME_OF_DAY = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+# Day names as config.json writes them, Monday first like datetime.weekday().
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def TimeOfDaySetting(value) -> str:
+    """A local time of day, "HH:MM" on the 24-hour clock. Raises ValueError, with a sentence, for anything else."""
+    text = value.strip() if isinstance(value, str) else value
+    if not isinstance(text, str) or not _TIME_OF_DAY.match(text):
+        raise ValueError(f"{value!r} is not a time of day. Use the 24-hour clock, like 22:00.")
+    return text
+
+
+def BoolSetting(value) -> bool:
+    """A switch: true or false only, so a 0 or "no" sent by mistake is refused rather than read."""
+    if not isinstance(value, bool):
+        raise ValueError(f"{value!r} is not true or false.")
+    return value
+
+
+def WeekdaysSetting(value) -> list:
+    """
+    Days of the week as stored: names from WEEKDAYS, each once, Monday first.
+    Raises ValueError for an unknown name or an empty list.
+    """
+    if not isinstance(value, list) or not all(isinstance(day, str) for day in value):
+        raise ValueError("Days are a list of names, like [\"fri\", \"sat\"].")
+    days = {day.strip().lower()[:3] for day in value}
+    unknown = sorted(days - set(WEEKDAYS))
+    if unknown:
+        raise ValueError(f"{', '.join(unknown)} is not a day. Use {', '.join(WEEKDAYS)}.")
+    if not days:
+        raise ValueError("Choose at least one night, or switch quiet hours off.")
+    return [day for day in WEEKDAYS if day in days]
+
+
 def FlattenKeys(data: dict, prefix: str = "") -> dict:
     """
     Turns a nested configuration payload into {dotted key: value}, which is
@@ -215,6 +252,21 @@ class ConfigManager:
                     "max_attempts": 3,
                     "window_seconds": 600,
                     "backoff_seconds": 15
+                },
+
+                # A nightly window in which the flaps hold still: the modules
+                # are audible from the next room. Tracking, history and the
+                # dashboard carry on. Times are local "HH:MM", and a window
+                # may run past midnight (22:00 to 07:00). "days" are the
+                # nights it opens on, so Friday's runs into Saturday morning.
+                "quiet_hours": {
+                    "enabled": False,
+                    "start": "22:00",
+                    "end": "07:00",
+                    "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                    # Turn every flap to blank as the window opens, so the
+                    # night shows nothing rather than the last aircraft.
+                    "blank": True,
                 },
 
                 # Home-offset calibration state. The offsets themselves live in

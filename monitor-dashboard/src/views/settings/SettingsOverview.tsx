@@ -6,6 +6,7 @@ import type { ReadOnlyItem } from '../../components/ui';
 import { fetchNetworkLink } from '../../api/network';
 import { fetchSystemInfo } from '../../api/system';
 import { formatNumber } from '../../lib/format';
+import { describeNights } from '../../lib/splitflap';
 import { useApi } from '../../lib/useApi';
 import type { View } from '../../lib/navigation';
 import { AIRCRAFT_DB_STATUS } from '../../lib/status';
@@ -139,8 +140,13 @@ export default function SettingsOverview(props: SettingsOverviewProps) {
                 { label: 'Character Sets', value: splitFlap.charsets.map(set => set.name).join(', ') },
                 { label: 'Serial Port', value: splitFlap.port.trim() || 'Auto-detect', mono: !!splitFlap.port.trim() },
                 { label: 'Auto Re-home', value: splitFlap.autoRehome.enabled ? 'On' : 'Off', mono: false },
-                // TODO: config keys for quiet hours required (splitflap.quiet_hours.* is not defined by the service).
-                { label: 'Quiet Hours', value: null },
+                {
+                    label: 'Quiet Hours',
+                    value: splitFlap.quietHours.enabled
+                        ? `${splitFlap.quietHours.start}–${splitFlap.quietHours.end}, ${describeNights(splitFlap.quietHours.days)}`
+                        : 'Off',
+                    mono: false,
+                },
             ],
             note: splitFlap.calibration.calibrated ? formatCalibration(splitFlap.calibration.calibratedAt) : 'Not calibrated',
             view: 'settings.splitflap',

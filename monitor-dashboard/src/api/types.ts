@@ -307,6 +307,8 @@ export interface SplitFlapState {
     calibrating: boolean;
     /** The last calibration since the service started, or null. */
     last_calibration: CalibrationResult | null;
+    /** True while quiet hours hold the flaps still. */
+    quiet: boolean;
 }
 
 export interface SerialPort {

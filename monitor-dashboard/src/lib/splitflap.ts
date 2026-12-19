@@ -1,4 +1,4 @@
-import type { FlapCharset, FlapModule, SplitFlapConfig } from '../types';
+import type { FlapCharset, FlapModule, QuietHoursConfig, SplitFlapConfig, Weekday } from '../types';
 import { asRecord, readPath } from './config';
 
 /**
@@ -20,9 +20,9 @@ import { asRecord, readPath } from './config';
  * keys it already defines, so a character set it has never heard of is dropped
  * and reported as `ignored`. Adding and removing a set therefore go through
  * POST and DELETE /api/splitflap/charsets instead, straight away, and this
- * module only ever writes the flaps of sets the service already has. The
- * per-set fallback flap and quiet hours have no keys yet and stay stubbed in
- * the UI rather than quietly failing on save.
+ * module only ever writes the flaps and fallback of sets the service already
+ * has. A fallback of null is sent as "", which removes the key and hands the
+ * choice back to the service.
  *
  * Saving any of these settings rebuilds the service's split-flap driver, so
  * they apply without a restart.
@@ -43,8 +43,14 @@ export const DEFAULT_SPLITFLAP: SplitFlapConfig = {
     modules: [],
     charsets: [{ name: DEFAULT_CHARSET_NAME, flaps: Array.from(LEGACY_40_FLAPS), fallback: null }],
     autoRehome: { enabled: true, maxAttempts: 3, windowSeconds: 600, backoffSeconds: 15 },
+    quietHours: { enabled: false, start: '22:00', end: '07:00', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], blank: true },
     calibration: { calibrated: false, calibratedAt: 0 },
 };
+
+/** Monday first, as the service writes them. */
+export const WEEKDAYS: readonly Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+const TIME_OF_DAY = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 export const SPLITFLAP_PATHS = {
     enabled: 'splitflap.enabled',
@@ -55,12 +61,21 @@ export const SPLITFLAP_PATHS = {
     autoRehomeMaxAttempts: 'splitflap.auto_rehome.max_attempts',
     autoRehomeWindowSeconds: 'splitflap.auto_rehome.window_seconds',
     autoRehomeBackoffSeconds: 'splitflap.auto_rehome.backoff_seconds',
+    quietEnabled: 'splitflap.quiet_hours.enabled',
+    quietStart: 'splitflap.quiet_hours.start',
+    quietEnd: 'splitflap.quiet_hours.end',
+    quietDays: 'splitflap.quiet_hours.days',
+    quietBlank: 'splitflap.quiet_hours.blank',
     calibrated: 'splitflap.calibration.calibrated',
     calibratedAt: 'splitflap.calibration.calibrated_at',
 } as const;
 
 export function charsetPath(name: string): string {
     return `splitflap.charsets.${name}.flaps`;
+}
+
+export function fallbackPath(name: string): string {
+    return `splitflap.charsets.${name}.fallback`;
 }
 
 // --- tokens ---------------------------------------------------------------
@@ -216,6 +231,30 @@ function toRows(raw: unknown, moduleCount: number): number[] {
     return moduleCount > 0 ? [moduleCount] : [];
 }
 
+function toQuietHours(raw: Record<string, unknown>, previous: QuietHoursConfig): QuietHoursConfig {
+    const days = Array.isArray(raw.days)
+        ? WEEKDAYS.filter(day => (raw.days as unknown[]).includes(day))
+        : previous.days;
+    return {
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : previous.enabled,
+        start: typeof raw.start === 'string' ? raw.start : previous.start,
+        end: typeof raw.end === 'string' ? raw.end : previous.end,
+        days,
+        blank: typeof raw.blank === 'boolean' ? raw.blank : previous.blank,
+    };
+}
+
+/** "Every night", "Weeknights" or the nights by name, for a summary line. */
+export function describeNights(days: readonly Weekday[]): string {
+    const names: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+    const set = new Set(days);
+    if (set.size === 7) return 'every night';
+    if (set.size === 5 && ['mon', 'tue', 'wed', 'thu', 'fri'].every(day => set.has(day as Weekday))) return 'weeknights';
+    if (set.size === 5 && ['sun', 'mon', 'tue', 'wed', 'thu'].every(day => set.has(day as Weekday))) return 'school nights';
+    if (set.size === 2 && set.has('fri') && set.has('sat')) return 'Friday and Saturday';
+    return WEEKDAYS.filter(day => set.has(day)).map(day => names[day]).join(', ');
+}
+
 function numberOr(value: unknown, fallback: number): number {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : fallback;
@@ -230,6 +269,7 @@ export function normalizeSplitFlap(payload: unknown, previous: SplitFlapConfig):
     if (!section) return previous;
 
     const rehome = asRecord(section.auto_rehome) ?? {};
+    const quiet = asRecord(section.quiet_hours) ?? {};
     const calibration = asRecord(section.calibration) ?? {};
     const modules = toModules(section.channels);
 
@@ -245,6 +285,7 @@ export function normalizeSplitFlap(payload: unknown, previous: SplitFlapConfig):
             windowSeconds: numberOr(rehome.window_seconds, previous.autoRehome.windowSeconds),
             backoffSeconds: numberOr(rehome.backoff_seconds, previous.autoRehome.backoffSeconds),
         },
+        quietHours: toQuietHours(quiet, previous.quietHours),
         calibration: {
             calibrated:
                 typeof calibration.calibrated === 'boolean'
@@ -366,7 +407,18 @@ export function setCharsetFlaps(
     name: string,
     flaps: string[]
 ): SplitFlapConfig {
-    const charsets = config.charsets.map(set => (set.name === name ? { ...set, flaps } : set));
+    // A fallback the new flaps leave out goes back to the service's choice,
+    // which the service would otherwise refuse to save.
+    const charsets = config.charsets.map(set =>
+        set.name === name
+            ? { ...set, flaps, fallback: set.fallback !== null && !flaps.includes(set.fallback) ? null : set.fallback }
+            : set
+    );
+    return { ...config, charsets };
+}
+
+export function setCharsetFallback(config: SplitFlapConfig, name: string, fallback: string | null): SplitFlapConfig {
+    const charsets = config.charsets.map(set => (set.name === name ? { ...set, fallback } : set));
     return { ...config, charsets };
 }
 
@@ -396,11 +448,12 @@ export interface SplitFlapErrors {
     modules: Record<number, string>;
     charsets: Record<string, string>;
     autoRehome: Partial<Record<'maxAttempts' | 'windowSeconds' | 'backoffSeconds', string>>;
+    quietHours: Partial<Record<'start' | 'end' | 'days', string>>;
     general: string[];
 }
 
 export function emptySplitFlapErrors(): SplitFlapErrors {
-    return { rows: {}, modules: {}, charsets: {}, autoRehome: {}, general: [] };
+    return { rows: {}, modules: {}, charsets: {}, autoRehome: {}, quietHours: {}, general: [] };
 }
 
 export function hasSplitFlapErrors(errors: SplitFlapErrors): boolean {
@@ -409,7 +462,8 @@ export function hasSplitFlapErrors(errors: SplitFlapErrors): boolean {
         Object.keys(errors.rows).length > 0 ||
         Object.keys(errors.modules).length > 0 ||
         Object.keys(errors.charsets).length > 0 ||
-        Object.keys(errors.autoRehome).length > 0
+        Object.keys(errors.autoRehome).length > 0 ||
+        Object.keys(errors.quietHours).length > 0
     );
 }
 
@@ -475,6 +529,14 @@ export function validateSplitFlap(config: SplitFlapConfig): SplitFlapErrors {
         errors.autoRehome.backoffSeconds = '0 or more seconds.';
     }
 
+    const { quietHours } = config;
+    if (!TIME_OF_DAY.test(quietHours.start)) errors.quietHours.start = 'A time on the 24-hour clock, like 22:00.';
+    if (!TIME_OF_DAY.test(quietHours.end)) errors.quietHours.end = 'A time on the 24-hour clock, like 07:00.';
+    if (quietHours.enabled && !errors.quietHours.start && !errors.quietHours.end && quietHours.start === quietHours.end) {
+        errors.quietHours.end = 'The same as the start, so the flaps would never go quiet.';
+    }
+    if (quietHours.days.length === 0) errors.quietHours.days = 'Choose at least one night.';
+
     return errors;
 }
 
@@ -532,6 +594,11 @@ export function splitFlapChanges(current: SplitFlapConfig, saved: SplitFlapConfi
     if (!Object.is(current.autoRehome.backoffSeconds, saved.autoRehome.backoffSeconds)) {
         changes.push(SPLITFLAP_PATHS.autoRehomeBackoffSeconds);
     }
+    if (current.quietHours.enabled !== saved.quietHours.enabled) changes.push(SPLITFLAP_PATHS.quietEnabled);
+    if (current.quietHours.start !== saved.quietHours.start) changes.push(SPLITFLAP_PATHS.quietStart);
+    if (current.quietHours.end !== saved.quietHours.end) changes.push(SPLITFLAP_PATHS.quietEnd);
+    if (current.quietHours.days.join() !== saved.quietHours.days.join()) changes.push(SPLITFLAP_PATHS.quietDays);
+    if (current.quietHours.blank !== saved.quietHours.blank) changes.push(SPLITFLAP_PATHS.quietBlank);
 
     for (const set of current.charsets) {
         const previous = saved.charsets.find(candidate => candidate.name === set.name);
@@ -540,6 +607,7 @@ export function splitFlapChanges(current: SplitFlapConfig, saved: SplitFlapConfi
         // this reason, so this only guards against a stale form.
         if (!previous) continue;
         if (!sameFlaps(set.flaps, previous.flaps)) changes.push(charsetPath(set.name));
+        if (set.fallback !== previous.fallback) changes.push(fallbackPath(set.name));
     }
 
     return changes;
@@ -582,12 +650,30 @@ export function toSplitFlapPayload(
             case SPLITFLAP_PATHS.autoRehomeBackoffSeconds:
                 payload[key] = current.autoRehome.backoffSeconds;
                 break;
+            case SPLITFLAP_PATHS.quietEnabled:
+                payload[key] = current.quietHours.enabled;
+                break;
+            case SPLITFLAP_PATHS.quietStart:
+                payload[key] = current.quietHours.start;
+                break;
+            case SPLITFLAP_PATHS.quietEnd:
+                payload[key] = current.quietHours.end;
+                break;
+            case SPLITFLAP_PATHS.quietDays:
+                payload[key] = current.quietHours.days;
+                break;
+            case SPLITFLAP_PATHS.quietBlank:
+                payload[key] = current.quietHours.blank;
+                break;
             default: {
-                const set = current.charsets.find(candidate => charsetPath(candidate.name) === key);
+                const flaps = current.charsets.find(candidate => charsetPath(candidate.name) === key);
                 // Sent as a list so each entry is one flap, with no braces to
                 // escape: a flap really named "{" or "}" needs doubling in the
                 // text form, and nothing here has to know that.
-                if (set) payload[key] = set.flaps;
+                if (flaps) payload[key] = flaps.flaps;
+                const fallback = current.charsets.find(candidate => fallbackPath(candidate.name) === key);
+                // "" removes the key: the service chooses again.
+                if (fallback) payload[key] = fallback.fallback ?? '';
                 break;
             }
         }

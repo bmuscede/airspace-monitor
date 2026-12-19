@@ -31,6 +31,8 @@ class SplitFlapState(BaseModel):
     calibrating: bool = False
     # The last calibration since the service started, null if none has run.
     last_calibration: Optional[CalibrationResult] = None
+    # True while quiet hours (splitflap.quiet_hours) hold the flaps still.
+    quiet: bool = False
 
 
 class SerialPort(BaseModel):

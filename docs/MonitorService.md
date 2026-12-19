@@ -686,6 +686,17 @@ over. It also owns the calibration state (see below).
    the driver again from the config, so flap settings apply without a
    restart. One calibration runs at a time; a rebuild abandons one under way.
 
+   **Quiet hours** (`display/quiet_hours.py`) hold the flaps still for a
+   nightly window, read from `splitflap.quiet_hours` every cycle. Times are
+   the Pi's local time, a window may run past midnight, and it belongs to the
+   night it opens on: 22:00 to 07:00 on Fridays covers Friday 23:00 and
+   Saturday 06:00 but not Saturday 23:00. With `blank` set the flaps turn to
+   blank once as the window opens; without it, the last aircraft stays up.
+   Tracking, history and the dashboard carry on, and a test run from the
+   dashboard still runs (and is blanked again after its hold). A start equal
+   to the end, or a value that does not parse, means no window: the flaps
+   moving at night is the lesser failure.
+
 The display itself is the `splitflap/` package, which knows nothing about aircraft:
 
 | Module | What is in it |
@@ -737,14 +748,19 @@ so re-running the installer never overwrites a configured appliance.
 | `splitflap.channels` | `[]` | One `{channel, charset}` per flap, left to right then top to bottom |
 | `splitflap.charsets` | two | The flaps on each kind of spool, in the order they fall. Multi-character names are logo flaps (`{ACA}`). Taken whole from the file rather than merged with the defaults, so a removed set stays removed |
 | `splitflap.page_seconds` | 20 | How long each page of a flight is up, when the rows cannot show it all at once |
+| `splitflap.charsets.<name>.fallback` | none | The flap shown when text asks the set for one it does not carry. Without it the service uses the blank flap if the set has one, and otherwise leaves the module where it is. Saving `""` removes it; `POST /api/config` refuses a fallback that is not one of the set's flaps, including flaps saved without the set's current fallback (422) |
 | `splitflap.auto_rehome` | on | Re-home modules that fall into `SENSOR_ERROR`, rate limited |
+| `splitflap.quiet_hours` | off, 22:00–07:00 every night, blank | `enabled`, `start` and `end` (`"HH:MM"`, local), `days` (the nights it opens on: `mon` … `sun`) and `blank`. `POST /api/config` refuses a time that is not `HH:MM`, an unknown or empty list of days and a switch that is not true or false (422) |
 | `splitflap.calibration.calibrated` | `false` | Set once home offsets have been saved to the display's flash |
 
 The Settings UI exposes the FlightAware, radar (home airport included),
-history and display timing keys; the rest are edited in the file. `log_level`, `history.contact_gap_seconds`,
+history and display timing keys (the split-flap page time among them), and
+Settings > Split-Flap the rest of the `splitflap` section; the rest are edited
+in the file. `log_level`, `history.contact_gap_seconds`,
 `history.flush_seconds` and `history.retention_days` are applied to the live
-objects on save, and the `display.*` timings and `splitflap.page_seconds` are
-read every cycle, so none of these needs a restart.
+objects on save, the `display.*` timings, `splitflap.page_seconds` and
+`splitflap.quiet_hours` are read every cycle, and the rest of the `splitflap`
+section rebuilds the driver on save, so none of these needs a restart.
 
 ### Split-flap calibration
 
@@ -827,6 +843,9 @@ operators from callsigns, setting aside an old database, and the reference
 endpoints. `tests/test_splitflap_live.py` feeds the driver state reports to
 pin its re-home history, and runs the display's live side, the tests,
 one-at-a-time calibration, the driver rebuild and the character set endpoints
-against a stand-in driver.
+against a stand-in driver. `tests/test_splitflap_quiet.py` covers the quiet
+hours window (past midnight, by night, empty and broken windows), the display
+blanking once and holding, and what `POST /api/config` accepts for quiet hours
+and fallback flaps.
 `tests/test_aircraft_database.py` loads the real bundled CSV, so a path or
 format mistake fails a test rather than turning every aircraft into `???`.

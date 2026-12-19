@@ -2,9 +2,11 @@ import itertools
 import re
 import threading
 import time
+from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from display.base_display import Display
+from display.quiet_hours import QuietHours
 from models import UNKNOWN, Aircraft, StateInformation, WeatherForecast
 from splitflap.config import SplitFlapConfig, parse_tokens, token_label
 from splitflap.driver import SplitFlapDriver
@@ -108,6 +110,10 @@ class SplitFlapDisplay(Display):
         # Until when (monotonic) a test from the dashboard keeps the flaps
         # from the hardware loop.
         self._hold_until = 0.0
+
+        # Quiet hours go by the local wall clock, not the monotonic one.
+        self._now = datetime.now
+        self._quiet = False
 
         # How the last calibration this run ended, for the dashboard:
         # {"finished_at": time.time(), "saved": bool, "reason": str or None}.
@@ -303,6 +309,7 @@ class SplitFlapDisplay(Display):
             "last_write_at": last_write_at, "showing": None,
             "calibrating": self.calibrating,
             "last_calibration": self._last_calibration,
+            "quiet": self._quietHours() is not None,
         }
         if driver is None:
             return state
@@ -423,6 +430,8 @@ class SplitFlapDisplay(Display):
         if self._clock() < self._hold_until:
             # A test from the dashboard is up; leave it for the hold.
             return
+        if self._holdForQuietHours():
+            return
 
         tokens: Optional[List[Optional[str]]] = None
         problems: List[str] = []
@@ -449,6 +458,35 @@ class SplitFlapDisplay(Display):
         self._driver.show(tokens)
         self._last_write_at = time.time()
         self.logger.info(f"Split-flap showing: [{_layout_text(tokens)}]")
+
+    def _quietHours(self) -> Optional[QuietHours]:
+        """The quiet hours window, if one is configured and open right now."""
+        hours = QuietHours.from_config(self._configManager.Get("splitflap.quiet_hours"))
+        return hours if hours is not None and hours.active(self._now()) else None
+
+    def _holdForQuietHours(self) -> bool:
+        """
+        True while quiet hours keep the flaps still. With `blank` set, the
+        flaps are turned to blank once as the window opens (and again after a
+        test from the dashboard), and then left alone. Called with the lock held.
+        """
+        hours = self._quietHours()
+        if hours is None:
+            if self._quiet:
+                self._quiet = False
+                self.logger.info("Quiet hours are over; the flaps move again.")
+            return False
+
+        if not self._quiet:
+            self._quiet = True
+            self.logger.info(f"Quiet hours: the flaps hold still until {hours.end_text}.")
+        if hours.blank:
+            blanks: List[Optional[str]] = [" "] * self._num_positions
+            if self._last_tokens != blanks:
+                self._last_tokens = blanks
+                self._driver.show(blanks)
+                self._last_write_at = time.time()
+        return True
 
     def _place(self, lines: Sequence[str], align: str = "center") -> Tuple[List[Optional[str]], List[str]]:
         """

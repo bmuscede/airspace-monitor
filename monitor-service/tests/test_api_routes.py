@@ -76,6 +76,9 @@ class FakeConfig:
     def GetAll(self):
         return dict(self.values)
 
+    def Get(self, key, default=None):
+        return self.values.get(key, default)
+
     def Has(self, key):
         return key in self.values
 

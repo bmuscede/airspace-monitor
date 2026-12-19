@@ -109,7 +109,11 @@ export interface FlapModule {
 export interface FlapCharset {
   name: string;
   flaps: string[];
-  /** The flap shown for text this set does not carry. Read-only for now. */
+  /**
+   * The flap shown for text this set does not carry, or null to leave the
+   * choice to the service: the blank flap when the set has one, otherwise
+   * the module stays where it is.
+   */
   fallback: string | null;
 }
 
@@ -125,6 +129,20 @@ export interface CalibrationState {
   calibratedAt: number;
 }
 
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+/** A nightly window in which the flaps hold still. Mirrors `splitflap.quiet_hours`. */
+export interface QuietHoursConfig {
+  enabled: boolean;
+  /** Local time, "HH:MM". The window may run past midnight. */
+  start: string;
+  end: string;
+  /** The nights the window opens on: Friday's runs into Saturday morning. */
+  days: Weekday[];
+  /** Turn the flaps to blank as the window opens, rather than leave the last aircraft up. */
+  blank: boolean;
+}
+
 /** The Split-Flap page as a form. Mirrors the `splitflap` config section. */
 export interface SplitFlapConfig {
   enabled: boolean;
@@ -136,6 +154,7 @@ export interface SplitFlapConfig {
   modules: FlapModule[];
   charsets: FlapCharset[];
   autoRehome: AutoRehomeConfig;
+  quietHours: QuietHoursConfig;
   calibration: CalibrationState;
 }
 

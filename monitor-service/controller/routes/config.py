@@ -1,11 +1,13 @@
-from typing import Any, Callable, Dict
+import re
+from typing import Any, Callable, Dict, List
 
 from fastapi import APIRouter, HTTPException
 from pydantic import RootModel
 
 from controller.reference import AIRPORT
 from controller.routes.deps import ControllerDep
-from utils.config import AirportSetting, FlattenKeys
+from splitflap.config import SplitFlapCharset, token_label
+from utils.config import AirportSetting, BoolSetting, FlattenKeys, TimeOfDaySetting, WeekdaysSetting
 from utils.logs import GetLogger, SetLogLevel
 
 router = APIRouter(prefix="/api", tags=["config"])
@@ -35,7 +37,64 @@ def rebuilds_splitflap(key: str) -> bool:
 # sentence for the dashboard. Every other key is stored as sent.
 VALIDATORS: Dict[str, Callable[[Any], Any]] = {
     "radar.home_airport": AirportSetting,
+    "splitflap.quiet_hours.enabled": BoolSetting,
+    "splitflap.quiet_hours.start": TimeOfDaySetting,
+    "splitflap.quiet_hours.end": TimeOfDaySetting,
+    "splitflap.quiet_hours.days": WeekdaysSetting,
+    "splitflap.quiet_hours.blank": BoolSetting,
 }
+
+# A character set's fallback flap: shown when text asks the set for something
+# it does not carry. Optional, so the key only exists once someone chooses
+# one, and the sets themselves are named by the user. Saving "" removes it,
+# which hands the choice back to the service (the blank flap if the set has
+# one, otherwise the module stays where it is).
+CHARSET_KEY = re.compile(r"^splitflap\.charsets\.([A-Za-z0-9_-]{1,32})\.(flaps|fallback)$")
+
+
+def _charset_keys(changes: Dict[str, Any], charsets: Dict[str, Any], suffix: str) -> Dict[str, str]:
+    """The changed keys that are `suffix` of a set the config has as an object, mapped to the set's name."""
+    found = {}
+    for key in changes:
+        match = CHARSET_KEY.match(key)
+        if match and match.group(2) == suffix and isinstance(charsets.get(match.group(1)), dict):
+            found[key] = match.group(1)
+    return found
+
+
+def check_charsets(changes: Dict[str, Any], charsets: Dict[str, Any]) -> List[str]:
+    """
+    Checks every set whose flaps or fallback this save changes, as it will be
+    after the save: a fallback has to be one of the set's flaps, including
+    after the flaps change under it. Returns the fallback keys to remove
+    (sent as ""). Raises ValueError with a sentence for the dashboard.
+    """
+    removals = []
+    names = set(_charset_keys(changes, charsets, "flaps").values()) | set(_charset_keys(changes, charsets, "fallback").values())
+    for name in sorted(names):
+        spec = charsets[name]
+        flaps_key = f"splitflap.charsets.{name}.flaps"
+        fallback_key = f"splitflap.charsets.{name}.fallback"
+        flaps = changes.get(flaps_key, spec.get("flaps"))
+        fallback = changes[fallback_key] if fallback_key in changes else spec.get("fallback", ...)
+
+        if fallback == "":
+            removals.append(fallback_key)
+            fallback = ...
+        elif fallback is not ... and fallback is not None and not isinstance(fallback, str):
+            raise ValueError(f"The fallback flap of {name} has to be one of its flaps.")
+
+        try:
+            SplitFlapCharset(name, flaps, spec.get("aliases"), **({} if fallback is ... else {"fallback": fallback}))
+        except ValueError as e:
+            if fallback is not ... and fallback is not None and "fallback" in str(e):
+                if fallback_key in changes:
+                    raise ValueError(f"{token_label(fallback)} is not one of the flaps in {name}, "
+                                     f"so it cannot be its fallback.")
+                raise ValueError(f"{name} falls back to {token_label(fallback)}, which these flaps leave out. "
+                                 f"Choose another fallback flap first.")
+            raise ValueError(f"The flaps in {name} cannot be used: {e}.")
+    return removals
 
 
 class ConfigUpdate(RootModel[Dict[str, Any]]):
@@ -68,7 +127,11 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
     # replacing the rest of the radar object.
     changes = {k: v for k, v in FlattenKeys(update.root).items() if v is not None}
 
-    ignored = [key for key in changes if not controller.configManager.Has(key)]
+    # A set's fallback is a key only once it has been chosen, so it is known
+    # here by its shape rather than by Has().
+    charsets = controller.configManager.Get("splitflap.charsets") or {}
+    fallbacks = _charset_keys(changes, charsets, "fallback")
+    ignored = [key for key in changes if key not in fallbacks and not controller.configManager.Has(key)]
     for key in ignored:
         logger.warning(f"Ignoring unknown config key: {key}")
         changes.pop(key)
@@ -77,14 +140,18 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
         return {"status": "no changes", "ignored": ignored}
 
     # Checked before anything is set, so a bad value saves nothing at all.
-    for key, validate in VALIDATORS.items():
-        if key in changes:
-            try:
+    try:
+        for key, validate in VALIDATORS.items():
+            if key in changes:
                 changes[key] = validate(changes[key])
-            except ValueError as e:
-                raise HTTPException(status_code=422, detail=str(e))
+        removals = check_charsets(changes, charsets)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
     # Set each changed value in the in-memory config.
+    for key in removals:
+        changes.pop(key)
+        controller.configManager.Delete(key)
     for key, value in changes.items():
         controller.configManager.Set(key, value)
 
@@ -105,7 +172,7 @@ def save_config(update: ConfigUpdate, controller: ControllerDep):
     # Persist the updated config to disk.
     success = controller.configManager.SaveConfig()
 
-    if any(rebuilds_splitflap(key) for key in changes):
+    if any(rebuilds_splitflap(key) for key in [*changes, *removals]):
         controller.ReconfigureSplitFlap()
 
     return {"status": "saved" if success else "error", "ignored": ignored}

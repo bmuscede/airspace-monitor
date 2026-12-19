@@ -11,9 +11,7 @@ import json
 import threading
 
 import pytest
-from fastapi.testclient import TestClient
 
-from controller import api
 from controller.routes.config import rebuilds_splitflap
 from display.splitflap_display import TEST_HOLD_SECONDS, SplitFlapDisplay, SplitFlapUnavailable
 from splitflap.config import SplitFlapConfig
@@ -21,6 +19,7 @@ from splitflap.driver import SplitFlapDriver
 from splitflap.protocol import FirmwareInfo, ModuleState, RawModule, SplitFlapModuleStatus, SplitFlapStatus
 from utils.config import ConfigManager
 
+from tests.conftest import SplitFlapController
 from tests.test_splitflap_display import DEFAULT_FLAPS, LOGO_FLAPS, FakeClock, make_aircraft
 
 
@@ -172,7 +171,7 @@ def test_an_off_display_reports_nothing_but_whether_it_is_calibrating(tmp_path):
 
     assert display.State() == {"connected": None, "port": None, "firmware": None,
                                "last_write_at": None, "showing": None, "calibrating": False,
-                               "last_calibration": None}
+                               "last_calibration": None, "quiet": False}
     assert display.ModuleHealth() == []
 
 
@@ -393,42 +392,14 @@ def test_deleting_a_missing_key_says_so(tmp_path):
     assert manager.Delete("") is False
 
 
-# ---- the routes ---------------------------------------------------------------------------------
-
-class FakeController:
-    def __init__(self, tmp_path, display=None, channels=None):
-        self.configManager = ConfigManager(str(tmp_path))
-        if channels is not None:
-            self.configManager.Set("splitflap.channels", channels)
-        self.display = display
-        self.reconfigured = 0
-
-    def SplitFlap(self):
-        return self.display
-
-    def ReconfigureSplitFlap(self):
-        self.reconfigured += 1
-
-
-@pytest.fixture
-def serve():
-    client = TestClient(api.app)
-
-    def attach(controller):
-        api.AttachController(controller)
-        return client
-
-    yield attach
-    if hasattr(api.app.state, "controller"):
-        del api.app.state.controller
-
+# ---- the routes (SplitFlapController and the serve fixture are in conftest.py) -------------------
 
 def test_development_mode_reports_an_empty_display_and_refuses_actions(tmp_path, serve):
-    client = serve(FakeController(tmp_path))
+    client = serve(SplitFlapController(tmp_path))
 
     assert client.get("/api/splitflap/state").json() == {
         "connected": None, "port": None, "firmware": None, "last_write_at": None, "showing": None,
-        "calibrating": False, "last_calibration": None}
+        "calibrating": False, "last_calibration": None, "quiet": False}
     assert client.get("/api/splitflap/modules").json() == []
     for path, body in (("/api/splitflap/test", {"test": "rehome"}), ("/api/splitflap/calibrate", None)):
         response = client.post(path, json=body)
@@ -438,7 +409,7 @@ def test_development_mode_reports_an_empty_display_and_refuses_actions(tmp_path,
 
 def test_the_routes_serve_the_display(tmp_path, serve):
     display = live_display(tmp_path)
-    client = serve(FakeController(tmp_path, display))
+    client = serve(SplitFlapController(tmp_path, display))
 
     state = client.get("/api/splitflap/state").json()
     assert state["connected"] is True and state["calibrating"] is False
@@ -455,7 +426,7 @@ def test_the_routes_serve_the_display(tmp_path, serve):
 def test_a_test_during_calibration_is_a_conflict(tmp_path, serve):
     display = live_display(tmp_path)
     display._calibrating.set()
-    client = serve(FakeController(tmp_path, display))
+    client = serve(SplitFlapController(tmp_path, display))
 
     response = client.post("/api/splitflap/test", json={"test": "cycle"})
 
@@ -470,7 +441,7 @@ def test_calibrate_answers_as_soon_as_it_starts(tmp_path, serve):
         def StartCalibration(self):
             started.append(True)
 
-    client = serve(FakeController(tmp_path, Display()))
+    client = serve(SplitFlapController(tmp_path, Display()))
 
     response = client.post("/api/splitflap/calibrate")
 
@@ -479,7 +450,7 @@ def test_calibrate_answers_as_soon_as_it_starts(tmp_path, serve):
 
 
 def test_the_port_list_survives_having_no_way_to_list_ports(tmp_path, serve, monkeypatch):
-    client = serve(FakeController(tmp_path))
+    client = serve(SplitFlapController(tmp_path))
 
     def broken():
         raise RuntimeError("pyserial is required")
@@ -500,7 +471,7 @@ def test_the_port_list_survives_having_no_way_to_list_ports(tmp_path, serve, mon
 
 
 def test_a_set_is_added_to_the_config_and_saved(tmp_path, serve):
-    controller = FakeController(tmp_path)
+    controller = SplitFlapController(tmp_path)
     client = serve(controller)
 
     response = client.post("/api/splitflap/charsets", json={"name": "logos", "flaps": [" ", "ACA", "WJA"]})
@@ -518,7 +489,7 @@ def test_a_set_is_added_to_the_config_and_saved(tmp_path, serve):
     ({"name": "blank", "flaps": ["A", ""]}, 422, "every flap must be a non-empty string"),
 ])
 def test_a_set_that_cannot_be_added_says_why(tmp_path, serve, body, status, detail):
-    client = serve(FakeController(tmp_path))
+    client = serve(SplitFlapController(tmp_path))
 
     response = client.post("/api/splitflap/charsets", json=body)
 
@@ -527,7 +498,7 @@ def test_a_set_that_cannot_be_added_says_why(tmp_path, serve, body, status, deta
 
 
 def test_an_unused_set_is_removed(tmp_path, serve):
-    client = serve(FakeController(tmp_path, channels=[0, {"channel": 1, "charset": "default"}]))
+    client = serve(SplitFlapController(tmp_path, channels=[0, {"channel": 1, "charset": "default"}]))
 
     response = client.delete("/api/splitflap/charsets/alternate")
 
@@ -543,7 +514,7 @@ def test_an_unused_set_is_removed(tmp_path, serve):
      409, "Flaps 2, 3 still use alternate. Move them"),
 ])
 def test_a_set_that_cannot_be_removed_says_why(tmp_path, serve, name, channels, status, detail):
-    client = serve(FakeController(tmp_path, channels=channels))
+    client = serve(SplitFlapController(tmp_path, channels=channels))
 
     response = client.delete(f"/api/splitflap/charsets/{name}")
 
@@ -552,7 +523,7 @@ def test_a_set_that_cannot_be_removed_says_why(tmp_path, serve, name, channels, 
 
 
 def test_saving_flap_settings_rebuilds_the_driver(tmp_path, serve):
-    controller = FakeController(tmp_path)
+    controller = SplitFlapController(tmp_path)
     client = serve(controller)
 
     client.post("/api/config", json={"splitflap.page_seconds": 30})
